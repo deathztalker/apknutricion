@@ -1,7 +1,7 @@
-import React, { useEffect, useState, useCallback } from 'react';
-import { View, Text, FlatList, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl, Platform, Alert, Image, InteractionManager } from 'react-native';
+import React, { useEffect, useState, useCallback, useMemo } from 'react';
+import { View, Text, FlatList, TextInput, TouchableOpacity, StyleSheet, ActivityIndicator, RefreshControl, Platform, Alert, Image, InteractionManager, Modal, ScrollView } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
-import { COLORS, SHADOWS, FONTS } from '../../constants/theme';
+import { COLORS, SHADOWS, FONTS, RADIUS } from '../../constants/theme';
 import { supabase, patientService, recordService } from '../../lib/supabase';
 import { Ionicons } from '@expo/vector-icons';
 import { Patient } from '../../types';
@@ -11,7 +11,7 @@ import { LinearGradient } from 'expo-linear-gradient';
 import { dataPortability } from '../../lib/data';
 import { usePatientStore } from '../../store/patientStore';
 import { useAuthStore } from '../../store/authStore';
-import * as Haptics from 'expo-haptics';
+import { safeImpact, safeSelection, HapticStyle } from '../../lib/haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Animated, Easing } from 'react-native';
 import NeuralBackground from '../../components/NeuralBackground';
@@ -23,37 +23,67 @@ export default function Dashboard() {
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
-  
-  const { patients, setPatients } = usePatientStore();
-  const { session } = useAuthStore();
-  
-  const [stats, setStats] = useState({ total: 0, critical: 0, stable: 0 });
 
-  const fetchData = async () => {
+  const patients = usePatientStore((state) => state.patients);
+  const guestRecords = usePatientStore((state) => state.guestRecords);
+  const { session, logout, setPin } = useAuthStore();
+
+  const [showSystemModal, setShowSystemModal] = useState(false);
+  const [newPin, setNewPin] = useState('');
+  const [confirmPin, setConfirmPin] = useState('');
+  const [backupBusy, setBackupBusy] = useState(false);
+
+  const latestRecordByPatient = useMemo(() => {
+    const map = new Map<string, any>();
+    const sorted = [...(guestRecords || [])].sort((a, b) => {
+      const ta = a.record_date ? new Date(a.record_date).getTime() : 0;
+      const tb = b.record_date ? new Date(b.record_date).getTime() : 0;
+      return (isNaN(tb) ? 0 : tb) - (isNaN(ta) ? 0 : ta);
+    });
+    for (const r of sorted) {
+      if (r.patient_id && !map.has(r.patient_id)) {
+        map.set(r.patient_id, r);
+      }
+    }
+    return map;
+  }, [guestRecords]);
+
+  const filteredPatients = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return patients;
+    return patients.filter((p) =>
+      p.full_name?.toLowerCase().includes(q) ||
+      p.rut?.toLowerCase().includes(q) ||
+      p.commune?.toLowerCase().includes(q) ||
+      p.insurance?.toLowerCase().includes(q)
+    );
+  }, [patients, search]);
+
+  const stats = useMemo(() => {
+    const total = patients.length;
+    const critical = patients.filter((p) => {
+      const latest = p.id ? latestRecordByPatient.get(p.id) : null;
+      if (latest) {
+        const bmi = latest.bmi;
+        const elderlyHighRisk = p.age >= 65 && bmi != null && (bmi < 23 || bmi >= 32);
+        const adultHighRisk = p.age < 65 && bmi != null && (bmi < 18.5 || bmi >= 30);
+        const bpRisk = (latest.systolic_bp ?? 0) >= 140 || (latest.diastolic_bp ?? 0) >= 90;
+        const cvRisk = latest.cv_risk === 'Riesgo alto';
+        const renalRisk = latest.kdigo_stage && !latest.kdigo_stage.startsWith('G1') && !latest.kdigo_stage.startsWith('G2');
+        if (elderlyHighRisk || adultHighRisk || bpRisk || cvRisk || renalRisk) return true;
+      }
+      return p.age > 0 && p.age > 75;
+    }).length;
+    const stable = total - critical;
+    return { total, critical, stable };
+  }, [patients, latestRecordByPatient]);
+
+  const fetchData = useCallback(async () => {
     try {
-      if (!session?.user) return;
-
-      if (activeView === 'directorio') {
-        const { data, error } = await patientService.getAll(session.user.id, search);
-        if (error) throw error;
-        setPatients(data || []);
-        const total = data?.length || 0;
-        // Real risk stats based on age and data
-        const critical = data?.filter((p: any) => p.age && (p.age > 65 || p.age < 18)).length || 0;
-        const stable = total - critical;
-        setStats({ total, critical, stable });
-      } else {
-        // Global History with Local Service
-        const { data: recordsData, error: rError } = await recordService.getByUser(session.user.id);
+      if (activeView === 'historial') {
+        const { data: recordsData, error: rError } = await recordService.getByUser(session?.user?.id, search);
         if (rError) throw rError;
-        
-        let filtered = recordsData || [];
-        if (search) {
-          const lowerSearch = search.toLowerCase();
-          filtered = filtered.filter((r: any) => r.patients?.full_name?.toLowerCase().includes(lowerSearch));
-        }
-        
-        setRecords(filtered.sort((a: any, b: any) => new Date(b.record_date!).getTime() - new Date(a.record_date!).getTime()).slice(0, 50));
+        setRecords((recordsData || []).slice(0, 50));
       }
     } catch (error) {
       console.error('Error de núcleo:', error);
@@ -61,7 +91,7 @@ export default function Dashboard() {
       setLoading(false);
       setRefreshing(false);
     }
-  };
+  }, [activeView, search, session?.user?.id]);
 
   useFocusEffect(
     useCallback(() => {
@@ -70,7 +100,7 @@ export default function Dashboard() {
         fetchData();
       });
       return () => task.cancel();
-    }, [activeView])
+    }, [fetchData])
   );
 
   const glitchX = React.useRef(new Animated.Value(0)).current;
@@ -80,16 +110,16 @@ export default function Dashboard() {
     useCallback(() => {
       const xLoop = Animated.loop(
         Animated.sequence([
-          Animated.timing(glitchX, { toValue: 2, duration: 40, useNativeDriver: false }),
-          Animated.timing(glitchX, { toValue: -2, duration: 40, useNativeDriver: false }),
-          Animated.timing(glitchX, { toValue: 0, duration: 40, useNativeDriver: false }),
+          Animated.timing(glitchX, { toValue: 2, duration: 40, useNativeDriver: true }),
+          Animated.timing(glitchX, { toValue: -2, duration: 40, useNativeDriver: true }),
+          Animated.timing(glitchX, { toValue: 0, duration: 40, useNativeDriver: true }),
           Animated.delay(3000)
         ])
       );
       const opacityLoop = Animated.loop(
         Animated.sequence([
-          Animated.timing(glitchOpacity, { toValue: 0.6, duration: 40, useNativeDriver: false }),
-          Animated.timing(glitchOpacity, { toValue: 1, duration: 40, useNativeDriver: false }),
+          Animated.timing(glitchOpacity, { toValue: 0.6, duration: 40, useNativeDriver: true }),
+          Animated.timing(glitchOpacity, { toValue: 1, duration: 40, useNativeDriver: true }),
           Animated.delay(3000)
         ])
       );
@@ -142,11 +172,22 @@ export default function Dashboard() {
                 style={[styles.headBtn, { borderColor: COLORS.poison, shadowColor: COLORS.poison }]} 
                 onPress={async () => {
                   try {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                    safeImpact(HapticStyle.Medium);
                     const imported = await dataPortability.importPatientsCSV();
                     if (imported && imported.length > 0) {
-                      Alert.alert('INFECCIÓN EXITOSA', `${imported.length} ALMAS ABSORBIDAS AL NÚCLEO.`);
-                      fetchData(); // Recargar lista
+                      let savedCount = 0;
+                      for (const p of imported) {
+                        if (!p.full_name?.trim()) continue;
+                        await patientService.create({
+                          ...p,
+                          user_id: session?.user?.id || 'local-user',
+                        });
+                        savedCount++;
+                      }
+                      Alert.alert('INFECCIÓN EXITOSA', `${savedCount} ALMAS ABSORBIDAS AL NÚCLEO.`);
+                      fetchData();
+                    } else if (imported && imported.length === 0) {
+                      Alert.alert('ARCHIVO VACÍO', 'No se encontraron sujetos válidos en el CSV.');
                     }
                   } catch (e: any) {
                     Alert.alert('FALLO DE INYECCIÓN', e.message || 'Error al importar datos.');
@@ -156,10 +197,10 @@ export default function Dashboard() {
                 <Ionicons name="cloud-upload" size={20} color={COLORS.poison} />
               </TouchableOpacity>
               <TouchableOpacity 
-                style={[styles.headBtn, { marginLeft: 10, borderColor: COLORS.sky, shadowColor: COLORS.sky }]} 
+                style={[styles.headBtn, { marginLeft: 6, borderColor: COLORS.sky, shadowColor: COLORS.sky }]} 
                 onPress={async () => {
                   try {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+                    safeImpact(HapticStyle.Medium);
                     await dataPortability.exportPatientsCSV(patients);
                     Alert.alert('EXTRACCIÓN COMPLETA', 'DOSSIER BIOMÉTRICO EXPORTADO AL VACÍO.');
                   } catch (e: any) {
@@ -167,20 +208,32 @@ export default function Dashboard() {
                   }
                 }}
               >
-                <Ionicons name="download" size={20} color={COLORS.sky} />
+                <Ionicons name="download" size={18} color={COLORS.sky} />
+              </TouchableOpacity>
+              <TouchableOpacity
+                style={[styles.headBtn, { marginLeft: 6, borderColor: COLORS.gold, shadowColor: COLORS.gold }]}
+                onPress={() => {
+                  safeSelection();
+                  setNewPin('');
+                  setConfirmPin('');
+                  setShowSystemModal(true);
+                }}
+              >
+                <Ionicons name="settings-outline" size={18} color={COLORS.gold} />
               </TouchableOpacity>
               <TouchableOpacity 
-                style={[styles.headBtn, { marginLeft: 10, borderColor: COLORS.crimson, shadowColor: COLORS.crimson }]} 
+                style={[styles.headBtn, { marginLeft: 6, borderColor: COLORS.crimson, shadowColor: COLORS.crimson }]} 
                 onPress={async () => { 
                   try {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy); 
+                    safeImpact(HapticStyle.Heavy); 
+                    logout();
                     await supabase.auth.signOut();
                     router.replace('/login');
                   } catch (e: any) {
                     Alert.alert('ERROR', e.message);
                   }
                 }}>
-                <Ionicons name="power" size={20} color={COLORS.crimson} />
+                <Ionicons name="power" size={18} color={COLORS.crimson} />
               </TouchableOpacity>
             </View>
           </View>
@@ -197,14 +250,14 @@ export default function Dashboard() {
           <View style={styles.pillSelector}>
             <TouchableOpacity 
               style={[styles.pill, activeView === 'directorio' && styles.activePill]} 
-              onPress={() => { Haptics.selectionAsync(); setActiveView('directorio'); }}
+              onPress={() => { safeSelection(); setActiveView('directorio'); }}
             >
               <Ionicons name="people" size={16} color={activeView === 'directorio' ? COLORS.white : COLORS.dim} />
               <Text style={[styles.pillText, activeView === 'directorio' && styles.activePillText]}>SUJETOS</Text>
             </TouchableOpacity>
             <TouchableOpacity 
               style={[styles.pill, activeView === 'historial' && styles.activePill]} 
-              onPress={() => { Haptics.selectionAsync(); setActiveView('historial'); }}
+              onPress={() => { safeSelection(); setActiveView('historial'); }}
             >
               <Ionicons name="time" size={16} color={activeView === 'historial' ? COLORS.white : COLORS.dim} />
               <Text style={[styles.pillText, activeView === 'historial' && styles.activePillText]}>AUTOPSIAS</Text>
@@ -230,10 +283,10 @@ export default function Dashboard() {
           </View>
         ) : (
           <FlatList
-            data={activeView === 'directorio' ? patients : records}
+            data={activeView === 'directorio' ? filteredPatients : records}
             renderItem={({ item, index }) => 
               activeView === 'directorio' 
-                ? <DirectoryItem item={item} index={index} />
+                ? <DirectoryItem item={item} index={index} latestBmi={item.id ? latestRecordByPatient.get(item.id)?.bmi : undefined} />
                 : <HistoryItem item={item} index={index} />
             }
             keyExtractor={(item) => item.id!}
@@ -251,23 +304,157 @@ export default function Dashboard() {
           />
         )}
 
-        <PulsingFab onPress={() => { Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy); router.push('/(app)/patient/new'); }} />
+        <PulsingFab onPress={() => { safeImpact(HapticStyle.Heavy); router.push('/(app)/patient/new'); }} />
         
         {/* BOTTOM NAV BAR */}
         <View style={[styles.bottomNav, { paddingBottom: Math.max(insets.bottom, 15) }]}>
-          <TouchableOpacity style={styles.navItem} onPress={() => { Haptics.selectionAsync(); router.push('/(app)/calculator'); }}>
+          <TouchableOpacity style={styles.navItem} onPress={() => { safeSelection(); router.push('/(app)/calculator'); }}>
             <Ionicons name="skull" size={24} color={COLORS.orange} />
             <Text style={[styles.navText, { color: COLORS.orange }]}>HUB</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.navItem} onPress={() => { Haptics.selectionAsync(); router.push('/(app)/ai-chat'); }}>
+          <TouchableOpacity style={styles.navItem} onPress={() => { safeSelection(); router.push('/(app)/ai-chat'); }}>
             <Ionicons name="hardware-chip" size={24} color={COLORS.dim} />
             <Text style={styles.navText}>IA NÚCLEO</Text>
           </TouchableOpacity>
-          <TouchableOpacity style={styles.navItem} onPress={() => { Haptics.selectionAsync(); router.push('/(app)/calculator'); }}>
+          <TouchableOpacity style={styles.navItem} onPress={() => { safeSelection(); router.push('/(app)/calculator'); }}>
             <Ionicons name="calculator" size={24} color={COLORS.dim} />
             <Text style={styles.navText}>CALCULADORA</Text>
           </TouchableOpacity>
         </View>
+
+        {/* SYSTEM & BACKUP MODAL */}
+        <Modal
+          visible={showSystemModal}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setShowSystemModal(false)}
+        >
+          <View style={styles.modalOverlay}>
+            <View style={styles.modalCard}>
+              <View style={styles.modalHeader}>
+                <Text style={styles.modalTitle}>SISTEMA &amp; RESPALDO</Text>
+                <TouchableOpacity onPress={() => setShowSystemModal(false)}>
+                  <Ionicons name="close" size={24} color={COLORS.muted} />
+                </TouchableOpacity>
+              </View>
+
+              <ScrollView showsVerticalScrollIndicator={false}>
+                <Text style={styles.modalSection}>RESPALDO COMPLETO OFFLINE (JSON)</Text>
+                <Text style={styles.modalHint}>
+                  Exporta o restaura todos tus pacientes, fichas clínicas, planes alimentarios, bioquímica y hábitos sin conexión.
+                </Text>
+
+                <View style={{ gap: 10, marginTop: 10 }}>
+                  <TouchableOpacity
+                    style={[styles.modalBtn, { borderColor: COLORS.neon }]}
+                    disabled={backupBusy}
+                    onPress={async () => {
+                      setBackupBusy(true);
+                      try {
+                        safeImpact(HapticStyle.Medium);
+                        const summary = await dataPortability.exportFullBackupJSON();
+                        Alert.alert(
+                          'RESPALDO EXPORTADO',
+                          `Pacientes: ${summary.patients} · Fichas: ${summary.records} · Planes: ${summary.mealPlans} · Labs: ${summary.labs} · Hábitos: ${summary.lifestyle}`
+                        );
+                      } catch (e: any) {
+                        Alert.alert('ERROR DE RESPALDO', e?.message || 'No se pudo exportar el respaldo.');
+                      } finally {
+                        setBackupBusy(false);
+                      }
+                    }}
+                  >
+                    <Ionicons name="download-outline" size={18} color={COLORS.neon} />
+                    <Text style={[styles.modalBtnTxt, { color: COLORS.neon }]}>EXPORTAR RESPALDO COMPLETO</Text>
+                  </TouchableOpacity>
+
+                  <TouchableOpacity
+                    style={[styles.modalBtn, { borderColor: COLORS.sky }]}
+                    disabled={backupBusy}
+                    onPress={async () => {
+                      setBackupBusy(true);
+                      try {
+                        safeImpact(HapticStyle.Medium);
+                        const counts = await dataPortability.importFullBackupJSON();
+                        if (counts) {
+                          Alert.alert(
+                            'RESPALDO RESTAURADO',
+                            `Nuevos importados — Pacientes: ${counts.patients} · Fichas: ${counts.records} · Planes: ${counts.mealPlans} · Labs: ${counts.labs} · Hábitos: ${counts.lifestyle}`
+                          );
+                          fetchData();
+                        }
+                      } catch (e: any) {
+                        Alert.alert('ERROR AL RESTAURAR', e?.message || 'Archivo JSON inválido.');
+                      } finally {
+                        setBackupBusy(false);
+                      }
+                    }}
+                  >
+                    <Ionicons name="cloud-upload-outline" size={18} color={COLORS.sky} />
+                    <Text style={[styles.modalBtnTxt, { color: COLORS.sky }]}>RESTAURAR DESDE JSON</Text>
+                  </TouchableOpacity>
+                </View>
+
+                <View style={styles.modalDivider} />
+
+                <Text style={styles.modalSection}>CAMBIAR PIN MAESTRO</Text>
+                <TextInput
+                  style={styles.modalInput}
+                  placeholder="Nuevo PIN (4 a 8 dígitos)"
+                  placeholderTextColor={COLORS.dim}
+                  keyboardType="numeric"
+                  secureTextEntry
+                  maxLength={8}
+                  value={newPin}
+                  onChangeText={setNewPin}
+                />
+                <TextInput
+                  style={[styles.modalInput, { marginTop: 10 }]}
+                  placeholder="Confirmar nuevo PIN"
+                  placeholderTextColor={COLORS.dim}
+                  keyboardType="numeric"
+                  secureTextEntry
+                  maxLength={8}
+                  value={confirmPin}
+                  onChangeText={setConfirmPin}
+                />
+                <TouchableOpacity
+                  style={[styles.modalBtn, { borderColor: COLORS.gold, marginTop: 12 }]}
+                  onPress={() => {
+                    if (!/^\d{4,8}$/.test(newPin)) {
+                      Alert.alert('PIN INVÁLIDO', 'El PIN debe tener entre 4 y 8 dígitos numéricos.');
+                      return;
+                    }
+                    if (newPin !== confirmPin) {
+                      Alert.alert('ERROR', 'Los PIN ingresados no coinciden.');
+                      return;
+                    }
+                    setPin(newPin);
+                    setNewPin('');
+                    setConfirmPin('');
+                    Alert.alert('PIN ACTUALIZADO', 'Tu nuevo PIN maestro quedó guardado en el dispositivo.');
+                  }}
+                >
+                  <Ionicons name="key-outline" size={18} color={COLORS.gold} />
+                  <Text style={[styles.modalBtnTxt, { color: COLORS.gold }]}>ACTUALIZAR PIN</Text>
+                </TouchableOpacity>
+
+                <View style={styles.modalDivider} />
+
+                <TouchableOpacity
+                  style={[styles.modalBtn, { borderColor: COLORS.purple }]}
+                  onPress={() => {
+                    setShowSystemModal(false);
+                    router.push('/(app)/ai-chat');
+                  }}
+                >
+                  <Ionicons name="hardware-chip-outline" size={18} color={COLORS.purple} />
+                  <Text style={[styles.modalBtnTxt, { color: COLORS.purple }]}>CONFIGURAR GROQ IA / CHAT</Text>
+                </TouchableOpacity>
+              </ScrollView>
+            </View>
+          </View>
+        </Modal>
       </View>
     </NeuralBackground>
   );
@@ -283,18 +470,18 @@ function PulsingFab({ onPress }: { onPress: () => void }) {
     useCallback(() => {
       const scaleLoop = Animated.loop(
         Animated.sequence([
-          Animated.timing(pulseScale, { toValue: 1.05, duration: 1500, useNativeDriver: false }),
-          Animated.timing(pulseScale, { toValue: 1, duration: 1500, useNativeDriver: false })
+          Animated.timing(pulseScale, { toValue: 1.05, duration: 1500, useNativeDriver: true }),
+          Animated.timing(pulseScale, { toValue: 1, duration: 1500, useNativeDriver: true })
         ])
       );
       const opLoop = Animated.loop(
         Animated.sequence([
-          Animated.timing(pulseOpacity, { toValue: 0.4, duration: 1500, useNativeDriver: false }),
-          Animated.timing(pulseOpacity, { toValue: 0.8, duration: 1500, useNativeDriver: false })
+          Animated.timing(pulseOpacity, { toValue: 0.4, duration: 1500, useNativeDriver: true }),
+          Animated.timing(pulseOpacity, { toValue: 0.8, duration: 1500, useNativeDriver: true })
         ])
       );
       const spinLoop = Animated.loop(
-        Animated.timing(spin, { toValue: 1, duration: 8000, easing: Easing.linear, useNativeDriver: false })
+        Animated.timing(spin, { toValue: 1, duration: 8000, easing: Easing.linear, useNativeDriver: true })
       );
 
       scaleLoop.start();
@@ -341,10 +528,10 @@ function StatItem({ label, value, color }: { label: string, value: number | stri
   );
 }
 
-function DirectoryItem({ item, index }: { item: Patient, index: number }) {
+function DirectoryItem({ item, index, latestBmi }: { item: Patient; index: number; latestBmi?: number }) {
   return (
     <Animated.View>
-      <TouchableOpacity onPress={() => { Haptics.selectionAsync(); router.push(`/(app)/patient/${item.id}`); }}>
+      <TouchableOpacity onPress={() => { safeSelection(); router.push(`/(app)/patient/${item.id}`); }}>
         <View style={[styles.fileCard]}>
         <View style={styles.cardHeader}>
           <Text style={styles.cardIdText}>ID // {item.id?.substring(0, 8).toUpperCase() || 'UNKNOWN'}</Text>
@@ -353,20 +540,25 @@ function DirectoryItem({ item, index }: { item: Patient, index: number }) {
 
         <View style={styles.cardBody}>
           <View style={[styles.fileAvatar, { borderColor: COLORS.neon, shadowColor: COLORS.neon, shadowOpacity: 0.5, shadowRadius: 5 }]}>
-            <Text style={styles.avatarLetter}>{item.full_name[0].toUpperCase()}</Text>
+            <Text style={styles.avatarLetter}>{(item.full_name?.[0] || '?').toUpperCase()}</Text>
           </View>
           <View style={{ flex: 1, paddingLeft: 10 }}>
-            <Text style={styles.fileName}>{item.full_name.toUpperCase()}</Text>
+            <Text style={styles.fileName}>{(item.full_name || 'SUJETO').toUpperCase()}</Text>
             <View style={styles.badgesRow}>
               <View style={styles.hudBadge}>
-                <Text style={styles.hudBadgeText}>{item.insurance}</Text>
+                <Text style={styles.hudBadgeText}>{item.insurance || 'FONASA'}</Text>
               </View>
               <View style={styles.hudBadge}>
-                <Text style={styles.hudBadgeText}>{item.sex === 'M' ? 'XY' : 'XX'}</Text>
+                <Text style={styles.hudBadgeText}>{item.sex === 'M' ? 'XY' : item.sex === 'F' ? 'XX' : '--'}</Text>
               </View>
               <View style={styles.hudBadge}>
-                <Text style={styles.hudBadgeText}>{item.age} AÑ</Text>
+                <Text style={styles.hudBadgeText}>{item.age != null && item.age > 0 ? `${item.age} AÑ` : '--'}</Text>
               </View>
+              {latestBmi != null && (
+                <View style={[styles.hudBadge, { borderColor: COLORS.crimson }]}>
+                  <Text style={[styles.hudBadgeText, { color: COLORS.neon }]}>IMC {latestBmi}</Text>
+                </View>
+              )}
             </View>
           </View>
           <Ionicons name="scan-outline" size={26} color={COLORS.neon} />
@@ -378,12 +570,17 @@ function DirectoryItem({ item, index }: { item: Patient, index: number }) {
 }
 
 function HistoryItem({ item, index }: any) {
+  const parsedDate = item.record_date ? new Date(item.record_date) : null;
+  const dateCode =
+    parsedDate && !isNaN(parsedDate.getTime())
+      ? parsedDate.toISOString().substring(0, 10).replace(/-/g, '')
+      : 'SIN_FECHA';
   return (
     <Animated.View>
-      <TouchableOpacity onPress={() => { Haptics.selectionAsync(); router.push(`/(app)/patient/${item.patient_id}`); }}>
+      <TouchableOpacity onPress={() => { safeSelection(); router.push(`/(app)/patient/${item.patient_id}`); }}>
         <View style={[styles.fileCard, { borderLeftColor: COLORS.purple, shadowColor: COLORS.purple }]}>
         <View style={styles.cardHeader}>
-          <Text style={styles.cardIdText}>REG // {new Date(item.record_date).toISOString().substring(0, 10).replace(/-/g, '')}</Text>
+          <Text style={styles.cardIdText}>REG // {dateCode}</Text>
           <View style={[styles.statusDot, { backgroundColor: COLORS.purple }]} />
         </View>
 
@@ -461,10 +658,10 @@ const styles = StyleSheet.create({
   headerActions: { flexDirection: 'row', alignItems: 'center' },
   headBtn: { 
     backgroundColor: 'rgba(255,255,255,0.05)', 
-    padding: 10, 
+    padding: 8, 
     borderWidth: 1, 
     borderColor: COLORS.dim,
-    borderRadius: 20,
+    borderRadius: 18,
     shadowOpacity: 0.3,
     shadowRadius: 5
   },
@@ -676,5 +873,77 @@ const styles = StyleSheet.create({
     color: COLORS.dim,
     letterSpacing: 1,
     fontWeight: 'bold',
+  },
+  modalOverlay: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.88)',
+    justifyContent: 'center',
+    padding: 20,
+  },
+  modalCard: {
+    backgroundColor: '#0A0A12',
+    borderWidth: 2,
+    borderColor: COLORS.gold,
+    borderRadius: RADIUS.lg,
+    padding: 20,
+    maxHeight: '85%',
+  },
+  modalHeader: {
+    flexDirection: 'row',
+    justifyContent: 'space-between',
+    alignItems: 'center',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(255,255,255,0.1)',
+    paddingBottom: 12,
+    marginBottom: 14,
+  },
+  modalTitle: {
+    color: COLORS.gold,
+    fontFamily: FONTS.horror,
+    fontSize: 22,
+    letterSpacing: 2,
+  },
+  modalSection: {
+    color: COLORS.white,
+    fontSize: 11,
+    fontWeight: '900',
+    letterSpacing: 1.5,
+    marginBottom: 6,
+  },
+  modalHint: {
+    color: COLORS.muted,
+    fontSize: 11,
+    lineHeight: 16,
+  },
+  modalBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    borderWidth: 1.5,
+    borderRadius: RADIUS.md,
+    paddingVertical: 12,
+    paddingHorizontal: 14,
+    backgroundColor: 'rgba(0,0,0,0.6)',
+  },
+  modalBtnTxt: {
+    fontSize: 12,
+    fontWeight: '900',
+    letterSpacing: 1,
+  },
+  modalDivider: {
+    height: 1,
+    backgroundColor: 'rgba(255,255,255,0.1)',
+    marginVertical: 18,
+  },
+  modalInput: {
+    backgroundColor: '#000',
+    borderWidth: 1,
+    borderColor: COLORS.dim,
+    borderRadius: RADIUS.md,
+    color: COLORS.white,
+    paddingHorizontal: 14,
+    paddingVertical: 11,
+    fontSize: 14,
   },
 });

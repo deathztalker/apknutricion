@@ -3,7 +3,7 @@ import { useState, useRef, useCallback, useEffect } from 'react';
 import {
   View, Text, TextInput, TouchableOpacity, ScrollView,
   StyleSheet, KeyboardAvoidingView, Platform, ActivityIndicator,
-  Animated, Clipboard, Alert, Modal, Image
+  Animated, Share, Alert, Modal, Image
 } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { router, useLocalSearchParams } from 'expo-router';
@@ -11,7 +11,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { recordService, patientService, aiService } from '@/lib/supabase';
-import { generateOfflineAnswer, generateGroqChat, fetchGroqModels } from '@/lib/ai';
+import { generateOfflineAnswer, generateGroqChat, fetchGroqModels, DEFAULT_GROQ_MODELS } from '@/lib/ai';
 import { useAuthStore } from '@/store/authStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import NeuralBackground from '@/components/NeuralBackground';
@@ -148,8 +148,8 @@ function MessageBubble({ msg, onCopy }: { msg: Message; onCopy: (text: string) =
 
   useEffect(() => {
     const anim = Animated.parallel([
-      Animated.timing(fadeAnim, { toValue: 1, duration: 220, useNativeDriver: false }),
-      Animated.timing(slideAnim, { toValue: 0, duration: 220, useNativeDriver: false }),
+      Animated.timing(fadeAnim, { toValue: 1, duration: 220, useNativeDriver: true }),
+      Animated.timing(slideAnim, { toValue: 0, duration: 220, useNativeDriver: true }),
     ]);
     anim.start();
     
@@ -217,8 +217,8 @@ function TypingIndicator() {
       const loop = Animated.loop(
         Animated.sequence([
           Animated.delay(delay),
-          Animated.timing(dot, { toValue: 1, duration: 300, useNativeDriver: false }),
-          Animated.timing(dot, { toValue: 0, duration: 300, useNativeDriver: false }),
+          Animated.timing(dot, { toValue: 1, duration: 300, useNativeDriver: true }),
+          Animated.timing(dot, { toValue: 0, duration: 300, useNativeDriver: true }),
           Animated.delay(600),
         ])
       );
@@ -274,7 +274,7 @@ export default function AIChatScreen() {
 
   // Settings state
   const [showSettings, setShowSettings] = useState(false);
-  const [availableModels, setAvailableModels] = useState<{id: string, name?: string}[]>([]);
+  const [availableModels, setAvailableModels] = useState<{id: string, name?: string}[]>(DEFAULT_GROQ_MODELS);
   const [tempKey, setTempKey] = useState('');
   const [tempModel, setTempModel] = useState('');
   const [fetchingModels, setFetchingModels] = useState(false);
@@ -323,10 +323,18 @@ export default function AIChatScreen() {
     setTimeout(() => scrollRef.current?.scrollToEnd({ animated }), 80);
   }, []);
 
-  // ── Copy handler ────────────────────────────────────────────────────────────
-  const handleCopy = useCallback((text: string) => {
-    Clipboard.setString(text);
-    Alert.alert('Copiado', 'Respuesta copiada al portapapeles.', [{ text: 'OK' }]);
+  // ── Copy / Share handler ────────────────────────────────────────────────────
+  const handleCopy = useCallback(async (text: string) => {
+    try {
+      if (Platform.OS === 'web' && typeof navigator !== 'undefined' && navigator.clipboard) {
+        await navigator.clipboard.writeText(text);
+        Alert.alert('Copiado', 'Respuesta copiada al portapapeles.', [{ text: 'OK' }]);
+      } else {
+        await Share.share({ message: text });
+      }
+    } catch {
+      Alert.alert('Aviso', 'No se pudo compartir/copiar la respuesta.');
+    }
   }, []);
 
   // ── Send message ────────────────────────────────────────────────────────────
@@ -404,9 +412,9 @@ export default function AIChatScreen() {
             <View style={{ flex: 1 }}>
               <Text style={styles.headerTitle}>NutriBot IA 💀</Text>
               <View style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}>
-                <View style={[styles.statusDot, { backgroundColor: COLORS.neon }]} />
+                <View style={[styles.statusDot, { backgroundColor: groqApiKey ? COLORS.neon : COLORS.gold }]} />
                 <Text style={styles.statusTxt}>
-                  {groqModel} · Groq IA
+                  {groqApiKey ? `${groqModel} · Groq IA` : 'Modo Clínico Offline (Sin API Key)'}
                 </Text>
               </View>
             </View>
@@ -417,12 +425,16 @@ export default function AIChatScreen() {
                 setTempKey(groqApiKey || '');
                 setTempModel(groqModel);
                 setShowSettings(true);
+                if (!groqApiKey) {
+                  setAvailableModels(DEFAULT_GROQ_MODELS);
+                  return;
+                }
                 setFetchingModels(true);
                 try {
-                  const models = await fetchGroqModels(groqApiKey || undefined);
-                  setAvailableModels(models);
-                } catch (e) {
-                  Alert.alert('Error', 'No se pudieron cargar los modelos de Groq');
+                  const models = await fetchGroqModels(groqApiKey);
+                  setAvailableModels(models.length > 0 ? models : DEFAULT_GROQ_MODELS);
+                } catch {
+                  setAvailableModels(DEFAULT_GROQ_MODELS);
                 } finally {
                   setFetchingModels(false);
                 }
@@ -550,7 +562,7 @@ export default function AIChatScreen() {
                 </TouchableOpacity>
               </View>
               
-              <Text style={styles.modalLabel}>Groq API Key (Activa)</Text>
+              <Text style={styles.modalLabel}>Groq API Key ({groqApiKey ? 'Activa' : 'Opcional'})</Text>
               <TextInput
                 style={styles.modalInput}
                 placeholder="gsk_..."
@@ -559,9 +571,35 @@ export default function AIChatScreen() {
                 onChangeText={setTempKey}
                 secureTextEntry
               />
-              <Text style={styles.modalSub}>Tu API Key está configurada por defecto en el núcleo.</Text>
+              <Text style={styles.modalSub}>
+                {tempKey.trim()
+                  ? 'API Key ingresada (Groq IA habilitado al guardar).'
+                  : 'Sin API Key — modo clínico offline activo (obtén una clave gratis en console.groq.com).'}
+              </Text>
 
-              <Text style={styles.modalLabel}>Modelo IA (Groq)</Text>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+                <Text style={styles.modalLabel}>Modelo IA (Groq)</Text>
+                <TouchableOpacity
+                  onPress={async () => {
+                    const keyToUse = tempKey.trim() || groqApiKey;
+                    if (!keyToUse) {
+                      Alert.alert('API Key requerida', 'Ingresa tu API Key de Groq primero para consultar modelos en línea.');
+                      return;
+                    }
+                    setFetchingModels(true);
+                    try {
+                      const models = await fetchGroqModels(keyToUse);
+                      setAvailableModels(models.length > 0 ? models : DEFAULT_GROQ_MODELS);
+                    } catch {
+                      Alert.alert('Error', 'No se pudieron cargar los modelos con esa API Key.');
+                    } finally {
+                      setFetchingModels(false);
+                    }
+                  }}
+                >
+                  <Text style={{ color: COLORS.sky, fontSize: 11, fontWeight: 'bold', marginTop: 8 }}>ACTUALIZAR LISTA</Text>
+                </TouchableOpacity>
+              </View>
               {fetchingModels ? (
                 <ActivityIndicator color={COLORS.neon} style={{ marginVertical: 20 }} />
               ) : (

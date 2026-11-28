@@ -1,353 +1,443 @@
-import pdfMake from 'pdfmake/build/pdfmake';
-import pdfFonts from 'pdfmake/build/vfs_fonts';
-import * as FileSystem from 'expo-file-system';
+import * as Print from 'expo-print';
 import * as Sharing from 'expo-sharing';
 import { Platform } from 'react-native';
-import { Patient, ClinicalRecord, CalculationResult, AIAnalysis } from '../types';
+import { Patient, ClinicalRecord, CalculationResult, AIAnalysis, MealPlan } from '../types';
 import { COLORS } from '../constants/theme';
 
-// Configurar fuentes virtuales para pdfmake
-(pdfMake as any).vfs = pdfFonts;
+function escapeHtml(input: unknown): string {
+  if (input === null || input === undefined) return '';
+  return String(input)
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
 
 export async function generateClinicalReport(
-  patient: Patient,
-  record: ClinicalRecord,
+  patient: Partial<Patient>,
+  record: Partial<ClinicalRecord>,
   calc: CalculationResult,
-  ai: AIAnalysis,
+  ai: AIAnalysis | null,
   history: ClinicalRecord[] = []
 ) {
-  // ── Cálculo de Proporciones para Macros ───────────
   const p = calc.macros?.protG || 0;
   const c = calc.macros?.choG || 0;
   const f = calc.macros?.fatG || 0;
 
-  // ── Generar Gráfico SVG Evolutivo ──────────────────────────
-  const validHistory = history.filter(r => r.weight_kg).slice(0, 10).reverse();
-  let chartNode: any = null;
+  const validHistory = history
+    .filter((r) => typeof r.weight_kg === 'number' && isFinite(r.weight_kg) && r.weight_kg > 0)
+    .slice(0, 10)
+    .reverse();
 
+  let chartSvg = '';
   if (validHistory.length > 1) {
-    const minW = Math.min(...validHistory.map(r => r.weight_kg!)) - 5;
-    const maxW = Math.max(...validHistory.map(r => r.weight_kg!)) + 5;
+    const weights = validHistory.map((r) => r.weight_kg!);
+    const minW = Math.min(...weights) - 5;
+    const maxW = Math.max(...weights) + 5;
     const range = maxW - minW || 10;
 
-    const points = validHistory.map((r, i) => {
-      const x = (i / (validHistory.length - 1)) * 480 + 25;
-      const y = 100 - ((r.weight_kg! - minW) / range) * 80;
-      return `${x},${y}`;
-    }).join(' ');
+    const points = validHistory
+      .map((r, i) => {
+        const x = (i / (validHistory.length - 1)) * 480 + 25;
+        const y = 100 - ((r.weight_kg! - minW) / range) * 80;
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      })
+      .join(' ');
 
-    const circles = validHistory.map((r, i) => {
-      const x = (i / (validHistory.length - 1)) * 480 + 25;
-      const y = 100 - ((r.weight_kg! - minW) / range) * 80;
-      return `<circle cx="${x}" cy="${y}" r="5" fill="${COLORS.crimson}" />
-              <text x="${x}" y="${y - 12}" fill="#ffffff" font-size="10" text-anchor="middle" font-weight="900">${r.weight_kg}kg</text>`;
-    }).join('');
+    const circles = validHistory
+      .map((r, i) => {
+        const x = (i / (validHistory.length - 1)) * 480 + 25;
+        const y = 100 - ((r.weight_kg! - minW) / range) * 80;
+        return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="4.5" fill="${COLORS.crimson}" />
+          <text x="${x.toFixed(1)}" y="${(y - 10).toFixed(1)}" fill="#ffffff" font-size="10" text-anchor="middle" font-weight="700">${r.weight_kg}kg</text>`;
+      })
+      .join('');
 
-    const rawSvg = `
-      <svg width="530" height="130" viewBox="0 0 530 130">
-        <rect x="0" y="0" width="530" height="130" fill="#000" stroke="#333" stroke-width="1" />
-        <line x1="0" y1="20" x2="530" y2="20" stroke="#222" stroke-width="1" />
-        <line x1="0" y1="60" x2="530" y2="60" stroke="#222" stroke-width="1" />
-        <line x1="0" y1="100" x2="530" y2="100" stroke="#222" stroke-width="1" />
-        <polyline points="${points}" fill="none" stroke="${COLORS.poison}" stroke-width="3" />
-        ${circles}
-      </svg>
-    `;
-
-    chartNode = {
-      stack: [
-        { text: 'EVOLUCIÓN PONDERAL HISTÓRICA', color: COLORS.bone, fontSize: 10, bold: true, margin: [0, 0, 0, 10] },
-        { svg: rawSvg, width: 530 }
-      ],
-      margin: [0, 20, 0, 0],
-      unbreakable: true
-    };
+    chartSvg = `
+      <div class="section-block">
+        <div class="section-label">EVOLUCIÓN PONDERAL HISTÓRICA</div>
+        <div class="card">
+          <svg width="100%" height="130" viewBox="0 0 530 130" xmlns="http://www.w3.org/2000/svg">
+            <rect x="0" y="0" width="530" height="130" fill="#050508" stroke="#222230" stroke-width="1" />
+            <line x1="0" y1="25" x2="530" y2="25" stroke="#1b1b26" stroke-width="1" />
+            <line x1="0" y1="65" x2="530" y2="65" stroke="#1b1b26" stroke-width="1" />
+            <line x1="0" y1="105" x2="530" y2="105" stroke="#1b1b26" stroke-width="1" />
+            <polyline points="${points}" fill="none" stroke="${COLORS.poison}" stroke-width="3" />
+            ${circles}
+          </svg>
+        </div>
+      </div>`;
   }
 
-  // AI Recomendaciones
-  const recList = (ai?.recommendations || []).map(r => ({
-    text: [
-      { text: '> ', color: COLORS.poison, bold: true, fontSize: 12 },
-      { text: r, color: '#eeeeee', fontSize: 10 }
-    ],
-    margin: [0, 5, 0, 5]
-  }));
+  const recsHtml = (ai?.recommendations || [])
+    .map((r) => `<li><span class="bullet">&gt;</span> ${escapeHtml(r)}</li>`)
+    .join('');
 
-  const docDefinition: any = {
-    pageSize: 'A4',
-    pageMargins: [30, 40, 30, 40],
-    background: function (currentPage: any, pageSize: any) {
-      return {
-        canvas: [
-          { type: 'rect', x: 0, y: 0, w: pageSize.width, h: pageSize.height, color: '#050505' }
-        ]
-      };
-    },
-    defaultStyle: { color: '#ffffff', fontSize: 10 },
-    styles: {
-      header: { fontSize: 28, bold: true, color: '#ffffff' },
-      headerHighlight: { fontSize: 28, bold: true, color: COLORS.crimson },
-      tag: { color: '#ffffff', background: COLORS.crimson, bold: true, fontSize: 10, margin: [0, 20, 0, 10], alignment: 'left' },
-      label: { color: '#888888', fontSize: 8, bold: true },
-      value: { color: '#ffffff', fontSize: 12, bold: true },
-    },
-    content: [
-      // HEADER
-      {
-        table: {
-          widths: ['*', 'auto'],
-          body: [
-            [
-              {
-                stack: [
-                  { text: [{ text: 'DOSSIER ', style: 'header' }, { text: 'METABÓLICO', style: 'headerHighlight' }] },
-                  { text: `NÚCLEO_ID: ${Math.random().toString(36).substr(2, 9).toUpperCase()} | REPORTE TÉCNICO DE ÉLITE`, color: '#888888', fontSize: 8, margin: [0, 5, 0, 0] }
-                ],
-                border: [false, false, false, false]
-              },
-              {
-                stack: [
-                  { text: calc.bmiStatus?.split(' ')[0].toUpperCase() || 'ESTABLE', fontSize: 18, color: COLORS.poison, bold: true, alignment: 'right' },
-                  { text: 'STATUS BIOMÉTRICO', fontSize: 8, color: '#666666', alignment: 'right' }
-                ],
-                border: [true, false, false, false],
-                borderColor: ['#333333', '#333333', '#333333', '#333333']
-              }
-            ]
-          ]
-        },
-        layout: {
-          hLineWidth: () => 0,
-          vLineWidth: (i: number) => (i === 1 ? 2 : 0),
-          vLineColor: () => '#333333',
-          paddingLeft: (i: number) => (i === 1 ? 15 : 0)
-        },
-        margin: [0, 0, 0, 20]
-      },
+  const goalsHtml = (ai?.goals || [])
+    .map((g) => `<li><span class="bullet neon">✓</span> ${escapeHtml(g)}</li>`)
+    .join('');
 
-      // IDENTIDAD DEL SUJETO
-      {
-        table: { widths: ['auto'], body: [[{ text: ' IDENTIDAD DEL SUJETO ', color: '#ffffff', fillColor: COLORS.crimson, bold: true, fontSize: 9, border: [false, false, false, false] }]] }
-      },
-      { text: '\n', fontSize: 5 },
-      {
-        table: {
-          widths: ['*', '*', '*', '*'],
-          body: [
-            [
-              { text: [{ text: 'SUJETO\n', style: 'label' }, { text: patient.full_name.toUpperCase(), style: 'value' }], fillColor: '#0d0d12', border: [true, true, true, true] },
-              { text: [{ text: 'GENOTIPO\n', style: 'label' }, { text: patient.sex === 'F' ? 'XX (FEMENINO)' : 'XY (MASCULINO)', style: 'value' }], fillColor: '#0d0d12', border: [true, true, true, true] },
-              { text: [{ text: 'EDAD\n', style: 'label' }, { text: `${patient.age} AÑOS`, style: 'value' }], fillColor: '#0d0d12', border: [true, true, true, true] },
-              { text: [{ text: 'FECHA\n', style: 'label' }, { text: new Date().toLocaleDateString('es-CL'), style: 'value' }], fillColor: '#0d0d12', border: [true, true, true, true] }
-            ]
-          ]
-        },
-        layout: { hLineWidth: () => 1, vLineWidth: () => 1, hLineColor: () => '#333333', vLineColor: () => '#333333', paddingLeft: () => 8, paddingRight: () => 8, paddingTop: () => 8, paddingBottom: () => 8 },
-        margin: [0, 0, 0, 15]
-      },
+  const reportId = Math.random().toString(36).slice(2, 11).toUpperCase();
+  const patientName = escapeHtml((patient.full_name || 'Anónimo').toUpperCase());
+  const genotype = patient.sex === 'F' ? 'XX (FEMENINO)' : patient.sex === 'M' ? 'XY (MASCULINO)' : 'NO ESPECIFICADO';
+  const statusTag = escapeHtml((calc.bmiStatus?.split(' ')[0] || 'ESTABLE').toUpperCase());
 
-      // TELEMETRÍA AVANZADA
-      {
-        table: { widths: ['auto'], body: [[{ text: ' TELEMETRÍA CORPORAL AVANZADA ', color: '#ffffff', fillColor: COLORS.crimson, bold: true, fontSize: 9, border: [false, false, false, false] }]] },
-        unbreakable: true
-      },
-      { text: '\n', fontSize: 5 },
-      {
-        table: {
-          widths: ['*', '*', '*', '*'],
-          body: [
-            [
-              { text: [{ text: 'MASA TOTAL\n', style: 'label' }, { text: `${record.weight_kg ?? 'N/A'} KG`, style: 'value' }], fillColor: '#0d0d12' },
-              { text: [{ text: 'ESTATURA\n', style: 'label' }, { text: `${record.height_cm ?? 'N/A'} CM`, style: 'value' }], fillColor: '#0d0d12' },
-              { text: [{ text: 'ÍNDICE IMC\n', style: 'label' }, { text: `${calc.bmi ?? 'N/A'}`, style: 'value', color: COLORS.crimson }], fillColor: '#0d0d12' },
-              { text: [{ text: 'PESO IDEAL\n', style: 'label' }, { text: `${calc.idealWeight ?? 'N/A'} KG`, style: 'value' }], fillColor: '#0d0d12' }
-            ],
-            [
-              { text: [{ text: 'ADIPOSIDAD %\n', style: 'label' }, { text: calc.fatPercent != null ? `${calc.fatPercent}%` : 'N/A', style: 'value' }], fillColor: '#0d0d12' },
-              { text: [{ text: 'TEJIDO GRASO\n', style: 'label' }, { text: `${calc.fatMassKg ?? 'N/A'} KG`, style: 'value' }], fillColor: '#0d0d12' },
-              { text: [{ text: 'TEJIDO MAGRO\n', style: 'label' }, { text: `${calc.leanMassKg ?? 'N/A'} KG`, style: 'value' }], fillColor: '#0d0d12' },
-              { text: [{ text: 'RIESGO CV\n', style: 'label' }, { text: `${calc.cvRisk || 'N/A'}`, style: 'value', color: COLORS.crimson }], fillColor: '#0d0d12' }
-            ]
-          ]
-        },
-        layout: { hLineWidth: () => 1, vLineWidth: () => 1, hLineColor: () => '#333333', vLineColor: () => '#333333', paddingLeft: () => 8, paddingRight: () => 8, paddingTop: () => 8, paddingBottom: () => 8 },
-        unbreakable: true
-      },
+  const html = `<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    @page { size: A4; margin: 12mm; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    body {
+      margin: 0;
+      padding: 20px;
+      background-color: #050508;
+      color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 11px;
+      line-height: 1.45;
+    }
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      border-bottom: 2px solid #222230;
+      padding-bottom: 14px;
+      margin-bottom: 16px;
+    }
+    .title { font-size: 24px; font-weight: 900; letter-spacing: 1.5px; margin: 0; }
+    .title span { color: ${COLORS.crimson}; }
+    .sub-id { color: #94a3b8; font-size: 9px; margin-top: 4px; letter-spacing: 1px; }
+    .status-box { border-left: 2px solid #333; padding-left: 14px; text-align: right; }
+    .status-val { color: ${COLORS.poison}; font-size: 16px; font-weight: 900; }
+    .status-lbl { color: #64748b; font-size: 8px; letter-spacing: 1px; }
 
-      chartNode,
+    .section-block { margin-bottom: 14px; page-break-inside: avoid; }
+    .tag {
+      display: inline-block;
+      background: ${COLORS.crimson};
+      color: #ffffff;
+      font-weight: 800;
+      font-size: 9px;
+      letter-spacing: 1px;
+      padding: 4px 10px;
+      margin-bottom: 6px;
+    }
+    .section-label { color: #cbd5e1; font-size: 9px; font-weight: 800; letter-spacing: 1px; margin-bottom: 6px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+    .grid-3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+    .cell {
+      background: #0d0d14;
+      border: 1px solid #2a2a38;
+      padding: 8px 10px;
+    }
+    .lbl { color: #94a3b8; font-size: 8px; font-weight: 700; letter-spacing: 0.8px; text-transform: uppercase; }
+    .val { color: #ffffff; font-size: 12px; font-weight: 800; margin-top: 2px; }
+    .val.crimson { color: ${COLORS.crimson}; }
+    .val.poison { color: ${COLORS.poison}; }
+    .val.sky { color: ${COLORS.sky}; }
+    .sub { color: #94a3b8; font-size: 8.5px; margin-top: 2px; }
 
-      // HUD SECUNDARIO
-      {
-        table: {
-          widths: ['*', '*', '*'],
-          body: [
-            [
-              { text: [{ text: 'HEMODINÁMICA\n', style: 'label' }, { text: `${record.systolic_bp || '--'}/${record.diastolic_bp || '--'} mmHg\n`, style: 'value' }, { text: calc.bpStatus || 'Sin Registro', fontSize: 8, color: COLORS.sky }], fillColor: '#0d0d12' },
-              { text: [{ text: 'FILTRACIÓN RENAL\n', style: 'label' }, { text: `${calc.gfr || 'N/A'} ml/min\n`, style: 'value' }, { text: `KDIGO: ${calc.kdigoStage || '--'}`, fontSize: 8, color: COLORS.crimson }], fillColor: '#0d0d12' },
-              { text: [{ text: 'CAPACIDAD FUNCIONAL\n', style: 'label' }, { text: `${record.grip_strength_kg || '0'} KG (GRIP)\n`, style: 'value' }, { text: `Sarcopenia: ${calc.sarcopeniaRisk || 'Estable'}`, fontSize: 8, color: COLORS.purple }], fillColor: '#0d0d12' }
-            ]
-          ]
-        },
-        layout: { hLineWidth: () => 1, vLineWidth: () => 1, hLineColor: () => '#333333', vLineColor: () => '#333333', paddingLeft: () => 10, paddingRight: () => 10, paddingTop: () => 10, paddingBottom: () => 10 },
-        margin: [0, 15, 0, 15],
-        unbreakable: true
-      },
+    .card {
+      background: #0d0d14;
+      border: 1px solid #2a2a38;
+      padding: 12px 14px;
+    }
+    .ai-heading { font-size: 11px; font-weight: 900; letter-spacing: 1px; margin: 10px 0 4px; }
+    .ai-heading:first-child { margin-top: 0; }
+    .sky-txt { color: ${COLORS.sky}; }
+    .purple-txt { color: ${COLORS.purple}; }
+    .poison-txt { color: ${COLORS.poison}; }
+    .gold-txt { color: ${COLORS.gold}; }
+    ul.clean { list-style: none; padding: 0; margin: 4px 0 0; }
+    ul.clean li { margin-bottom: 5px; color: #e2e8f0; }
+    .bullet { color: ${COLORS.poison}; font-weight: 900; margin-right: 4px; }
+    .bullet.neon { color: ${COLORS.neon}; }
 
-      // MACROS
-      {
-        table: { widths: ['auto'], body: [[{ text: ' ASIGNACIÓN DE RECURSOS METABÓLICOS ', color: '#ffffff', fillColor: COLORS.crimson, bold: true, fontSize: 9, border: [false, false, false, false] }]] },
-        unbreakable: true
-      },
-      { text: '\n', fontSize: 5 },
-      {
-        table: {
-          widths: ['*', '*', '*'],
-          body: [
-            [
-              { text: [{ text: 'PROTEÍNAS\n', style: 'label' }, { text: `${p}g `, style: 'value' }, { text: `(${record.macro_prot_pct || 0}%)\n`, fontSize: 8, color: '#888888' }, { text: `${calc.macros?.protGkg || 0} g/kg`, style: 'label' }], fillColor: '#0d0d12' },
-              { text: [{ text: 'CARBOHIDRATOS\n', style: 'label' }, { text: `${c}g `, style: 'value' }, { text: `(${record.macro_cho_pct || 0}%)\n`, fontSize: 8, color: '#888888' }, { text: `${calc.macros?.choGkg || 0} g/kg`, style: 'label' }], fillColor: '#0d0d12' },
-              { text: [{ text: 'LÍPIDOS\n', style: 'label' }, { text: `${f}g `, style: 'value' }, { text: `(${record.macro_fat_pct || 0}%)\n`, fontSize: 8, color: '#888888' }, { text: `${calc.macros?.fatGkg || 0} g/kg`, style: 'label' }], fillColor: '#0d0d12' }
-            ],
-            [
-              { text: [{ text: 'GASTO BASAL\n', style: 'label' }, { text: `${calc.bmr} KCAL`, style: 'value' }], fillColor: '#0d0d12' },
-              { text: [{ text: 'VCT TOTAL\n', style: 'label' }, { text: `${calc.tdee} KCAL`, style: 'value', color: COLORS.poison }], fillColor: '#0d0d12' },
-              { text: [{ text: 'HIDRATACIÓN\n', style: 'label' }, { text: `${calc.waterLiters} L/DÍA`, style: 'value', color: COLORS.sky }], fillColor: '#0d0d12' }
-            ]
-          ]
-        },
-        layout: { hLineWidth: () => 1, vLineWidth: () => 1, hLineColor: () => '#333333', vLineColor: () => '#333333', paddingLeft: () => 10, paddingRight: () => 10, paddingTop: () => 10, paddingBottom: () => 10 },
-        unbreakable: true
-      },
+    .signature {
+      margin-top: 24px;
+      text-align: right;
+      border-top: 1px solid #222230;
+      padding-top: 12px;
+      page-break-inside: avoid;
+    }
+    .sig-name { font-size: 12px; font-weight: 900; color: #ffffff; }
+    .sig-role { font-size: 8.5px; color: #94a3b8; letter-spacing: 1px; }
+    .footer {
+      margin-top: 10px;
+      display: flex;
+      justify-content: space-between;
+      color: #64748b;
+      font-size: 8px;
+    }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1 class="title">DOSSIER <span>METABÓLICO</span></h1>
+      <div class="sub-id">NÚCLEO_ID: ${reportId} | REPORTE CLÍNICO NUTRIHORROR</div>
+    </div>
+    <div class="status-box">
+      <div class="status-val">${statusTag}</div>
+      <div class="status-lbl">STATUS BIOMÉTRICO</div>
+    </div>
+  </div>
 
-      // IA
-      ...(ai ? [
-        {
-          table: { widths: ['auto'], body: [[{ text: ' ANÁLISIS CLÍNICO Y FISIOPATOLÓGICO IA ', color: '#ffffff', fillColor: COLORS.crimson, bold: true, fontSize: 9, border: [false, false, false, false] }]] },
-          margin: [0, 15, 0, 0],
-          unbreakable: true
-        },
-        { text: '\n', fontSize: 5 },
-        {
-          table: {
-            widths: ['*'],
-            body: [
-              [
-                {
-                  stack: [
-                    { text: 'DIAGNÓSTICO TÉCNICO INTEGRAL', color: COLORS.sky, fontSize: 12, bold: true, margin: [0, 0, 0, 5] },
-                    { text: ai.nutritional_diagnosis || 'Sin registro.', color: '#ffffff', fontSize: 10, margin: [0, 0, 0, 15] },
-                    { text: 'ANÁLISIS FISIOPATOLÓGICO CRÍTICO', color: COLORS.purple, fontSize: 12, bold: true, margin: [0, 0, 0, 5] },
-                    { text: ai.summary || 'Sin registro.', color: '#bbbbbb', fontSize: 10, margin: [0, 0, 0, 15] },
-                    { text: 'PLAN DE INTERVENCIÓN TÁCTICO', color: COLORS.poison, fontSize: 12, bold: true, margin: [0, 0, 0, 5] },
-                    ...recList
-                  ],
-                  fillColor: '#0d0d12'
-                }
-              ]
-            ]
-          },
-          layout: { hLineWidth: () => 1, vLineWidth: () => 1, hLineColor: () => '#333333', vLineColor: () => '#333333', paddingLeft: () => 15, paddingRight: () => 15, paddingTop: () => 15, paddingBottom: () => 15 },
-          unbreakable: true
-        }
-      ] : [
-        {
-          table: { widths: ['auto'], body: [[{ text: ' ANÁLISIS IA (NÚCLEO CORTEX) ', color: '#ffffff', fillColor: COLORS.muted, bold: true, fontSize: 9, border: [false, false, false, false] }]] },
-          margin: [0, 15, 0, 0],
-          unbreakable: true
-        },
-        { text: '\n', fontSize: 5 },
-        {
-          table: {
-            widths: ['*'],
-            body: [
-              [
-                {
-                  stack: [
-                    { text: '⚠️', fontSize: 24, alignment: 'center', margin: [0, 0, 0, 10] },
-                    { text: 'ANÁLISIS IA NO INICIADO', color: COLORS.muted, fontSize: 14, bold: true, alignment: 'center' },
-                    { text: 'El expediente fue generado sin activar el NÚCLEO CORTEX.', color: '#666666', fontSize: 10, alignment: 'center', margin: [0, 5, 0, 0] }
-                  ],
-                  fillColor: '#0d0d12'
-                }
-              ]
-            ]
-          },
-          layout: { hLineWidth: () => 1, vLineWidth: () => 1, hLineColor: () => '#333333', vLineColor: () => '#333333', paddingLeft: () => 15, paddingRight: () => 15, paddingTop: () => 30, paddingBottom: () => 30 },
-          unbreakable: true
-        }
-      ]),
+  <div class="section-block">
+    <div class="tag">IDENTIDAD DEL SUJETO</div>
+    <div class="grid-4">
+      <div class="cell"><div class="lbl">SUJETO</div><div class="val">${patientName}</div></div>
+      <div class="cell"><div class="lbl">GENOTIPO</div><div class="val">${genotype}</div></div>
+      <div class="cell"><div class="lbl">EDAD</div><div class="val">${patient.age ?? '--'} AÑOS</div></div>
+      <div class="cell"><div class="lbl">FECHA</div><div class="val">${new Date().toLocaleDateString('es-CL')}</div></div>
+    </div>
+  </div>
 
-      ...(record.professional_indications ? [
-        {
-          table: { widths: ['auto'], body: [[{ text: ' INDICACIONES PROFESIONALES ADICIONALES ', color: '#ffffff', fillColor: '#333333', bold: true, fontSize: 9, border: [false, false, false, false] }]] },
-          margin: [0, 15, 0, 0],
-          unbreakable: true
-        },
-        { text: '\n', fontSize: 5 },
-        {
-          table: {
-            widths: ['*'],
-            body: [
-              [
-                { text: record.professional_indications, color: '#eeeeee', fontSize: 10, fillColor: '#0d0d12' }
-              ]
-            ]
-          },
-          layout: { hLineWidth: () => 1, vLineWidth: () => 1, hLineColor: () => '#555555', vLineColor: () => '#555555', paddingLeft: () => 15, paddingRight: () => 15, paddingTop: () => 15, paddingBottom: () => 15, hLineStyle: () => ({ dash: { length: 4 } }) },
-          unbreakable: true
-        }
-      ] : []),
+  <div class="section-block">
+    <div class="tag">TELEMETRÍA CORPORAL AVANZADA</div>
+    <div class="grid-4">
+      <div class="cell"><div class="lbl">MASA TOTAL</div><div class="val">${record.weight_kg ?? 'N/A'} KG</div></div>
+      <div class="cell"><div class="lbl">ESTATURA</div><div class="val">${record.height_cm ?? 'N/A'} CM</div></div>
+      <div class="cell"><div class="lbl">ÍNDICE IMC</div><div class="val crimson">${calc.bmi ?? 'N/A'}</div></div>
+      <div class="cell"><div class="lbl">PESO IDEAL${calc.adjustedWeight ? ' / AJUSTADO' : ''}</div><div class="val">${calc.idealWeight ?? 'N/A'} KG${calc.adjustedWeight ? ` (${calc.adjustedWeight})` : ''}</div></div>
+      <div class="cell"><div class="lbl">ADIPOSIDAD %</div><div class="val">${calc.fatPercent != null ? `${calc.fatPercent}%` : 'N/A'}</div></div>
+      <div class="cell"><div class="lbl">TEJIDO GRASO</div><div class="val">${calc.fatMassKg ?? 'N/A'} KG</div></div>
+      <div class="cell"><div class="lbl">TEJIDO MAGRO</div><div class="val">${calc.leanMassKg ?? 'N/A'} KG</div></div>
+      <div class="cell"><div class="lbl">RIESGO CV</div><div class="val crimson">${escapeHtml(calc.cvRisk || 'N/A')}</div></div>
+    </div>
+  </div>
 
-      // FIRMA Y FOOTER
-      {
-        stack: [
-          { text: 'CAMILA OLIVARES ARCE', color: '#ffffff', fontSize: 12, bold: true, alignment: 'right' },
-          { text: 'NUTRICIONISTA CLÍNICA', color: '#888888', fontSize: 8, alignment: 'right' },
-          { text: 'REGISTRO NACIONAL DE SALUD', color: '#666666', fontSize: 6, alignment: 'right' }
-        ],
-        margin: [0, 40, 0, 20],
-        unbreakable: true
-      },
-      {
-        table: {
-          widths: ['*', 'auto'],
-          body: [
-            [
-              { text: 'SISTEMA DE CONTROL BIOMÉTRICO "NÚCLEO METABÓLICO"\nREPORTE DE USO EXCLUSIVO PROFESIONAL - CONFIDENCIAL', color: '#666666', fontSize: 8, border: [false, false, false, false] },
-              { text: 'PROTOCOL_138_GEN_9\nGenerado por SYNDROME OS v9.0 — Camila Olivares Arce', color: '#444444', fontSize: 8, alignment: 'right', border: [false, false, false, false] }
-            ]
-          ]
-        },
-        layout: 'noBorders',
-        margin: [0, 10, 0, 0],
-        unbreakable: true
+  ${chartSvg}
+
+  <div class="section-block">
+    <div class="grid-3">
+      <div class="cell">
+        <div class="lbl">HEMODINÁMICA</div>
+        <div class="val">${record.systolic_bp || '--'}/${record.diastolic_bp || '--'} mmHg</div>
+        <div class="sub">${escapeHtml(calc.bpStatus || 'Sin Registro')}</div>
+      </div>
+      <div class="cell">
+        <div class="lbl">FILTRACIÓN RENAL (CKD-EPI 2021)</div>
+        <div class="val">${calc.gfr ?? 'N/A'} mL/min/1.73m²</div>
+        <div class="sub">KDIGO: ${escapeHtml(calc.kdigoStage || '--')}${calc.gfrCockcroft != null ? ` · C-G: ${calc.gfrCockcroft} mL/min` : ''}</div>
+      </div>
+      <div class="cell">
+        <div class="lbl">CAPACIDAD FUNCIONAL &amp; CRIBADO</div>
+        <div class="val">${record.grip_strength_kg ?? '--'} KG (GRIP)</div>
+        <div class="sub">${escapeHtml(calc.sarcopeniaRisk || 'Sin evaluación')}${record.mna_score != null ? ` · MNA ${record.mna_score}` : ''}${record.vgs_status ? ` · VGS ${record.vgs_status}` : ''}</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="section-block">
+    <div class="tag">ASIGNACIÓN DE RECURSOS METABÓLICOS</div>
+    <div class="grid-3">
+      <div class="cell">
+        <div class="lbl">PROTEÍNAS</div>
+        <div class="val">${p}g (${record.macro_prot_pct || 0}%)</div>
+        <div class="sub">${calc.macros?.protGkg || 0} g/kg</div>
+      </div>
+      <div class="cell">
+        <div class="lbl">CARBOHIDRATOS</div>
+        <div class="val">${c}g (${record.macro_cho_pct || 0}%)</div>
+        <div class="sub">${calc.macros?.choGkg || 0} g/kg</div>
+      </div>
+      <div class="cell">
+        <div class="lbl">LÍPIDOS</div>
+        <div class="val">${f}g (${record.macro_fat_pct || 0}%)</div>
+        <div class="sub">${calc.macros?.fatGkg || 0} g/kg</div>
+      </div>
+      <div class="cell"><div class="lbl">GASTO BASAL (TMB)</div><div class="val">${calc.bmr ?? '--'} KCAL</div></div>
+      <div class="cell"><div class="lbl">VCT TOTAL (TDEE)</div><div class="val poison">${calc.tdee ?? '--'} KCAL</div></div>
+      <div class="cell"><div class="lbl">HIDRATACIÓN</div><div class="val sky">${calc.waterLiters ?? '--'} L/DÍA</div></div>
+    </div>
+  </div>
+
+  <div class="section-block">
+    <div class="tag">ANÁLISIS CLÍNICO Y FISIOPATOLÓGICO IA</div>
+    <div class="card">
+      ${
+        ai
+          ? `
+            <div class="ai-heading sky-txt">DIAGNÓSTICO TÉCNICO INTEGRAL</div>
+            <div>${escapeHtml(ai.nutritional_diagnosis || 'Sin registro.')}</div>
+            <div class="ai-heading purple-txt">ANÁLISIS FISIOPATOLÓGICO CRÍTICO</div>
+            <div>${escapeHtml(ai.summary || 'Sin registro.')}</div>
+            ${recsHtml ? `<div class="ai-heading poison-txt">PLAN DE INTERVENCIÓN TÁCTICO</div><ul class="clean">${recsHtml}</ul>` : ''}
+            ${goalsHtml ? `<div class="ai-heading gold-txt">METAS SMART</div><ul class="clean">${goalsHtml}</ul>` : ''}
+            ${ai.follow_up ? `<div class="ai-heading sky-txt">SEGUIMIENTO</div><div>${escapeHtml(ai.follow_up)}</div>` : ''}
+          `
+          : `<div>Análisis IA no iniciado para este expediente.</div>`
       }
-    ].filter(Boolean)
-  };
+    </div>
+  </div>
 
-  try {
-    return new Promise((resolve, reject) => {
-      if (Platform.OS === 'web') {
-        pdfMake.createPdf(docDefinition).open();
-        resolve(true);
-      } else {
-        const pdfDocGenerator = pdfMake.createPdf(docDefinition);
-        (pdfDocGenerator as any).getBase64(async (data: string) => {
-          try {
-            const fileName = `Reporte_${patient.full_name.replace(/ /g, '_')}.pdf`;
-            const fileUri = FileSystem.documentDirectory + fileName;
-            await FileSystem.writeAsStringAsync(fileUri, data, { encoding: FileSystem.EncodingType.Base64 });
-            await Sharing.shareAsync(fileUri, { UTI: '.pdf', mimeType: 'application/pdf', dialogTitle: fileName });
-            resolve(true);
-          } catch (err) {
-            console.error('Error sharing PDF:', err);
-            reject(err);
-          }
-        });
-      }
+  ${
+    record.professional_indications
+      ? `<div class="section-block">
+          <div class="tag">INDICACIONES PROFESIONALES ADICIONALES</div>
+          <div class="card">${escapeHtml(record.professional_indications)}</div>
+        </div>`
+      : ''
+  }
+
+  <div class="signature">
+    <div class="sig-name">CAMILA OLIVARES ARCE</div>
+    <div class="sig-role">NUTRICIONISTA CLÍNICA · REGISTRO NACIONAL DE SALUD</div>
+  </div>
+  <div class="footer">
+    <span>SISTEMA DE CONTROL BIOMÉTRICO "NÚCLEO METABÓLICO" · CONFIDENCIAL</span>
+    <span>SYNDROME OS v9.0</span>
+  </div>
+</body>
+</html>`;
+
+  if (Platform.OS === 'web') {
+    await Print.printAsync({ html });
+    return true;
+  }
+
+  const { uri } = await Print.printToFileAsync({ html });
+  const canShare = await Sharing.isAvailableAsync();
+  const safeName = (patient.full_name || 'Paciente').replace(/[^a-zA-Z0-9_-]/g, '_');
+
+  if (canShare) {
+    await Sharing.shareAsync(uri, {
+      UTI: '.pdf',
+      mimeType: 'application/pdf',
+      dialogTitle: `Reporte_${safeName}.pdf`,
     });
-  } catch (error) {
-    console.error('Error generating PDF:', error);
-    throw error;
+  } else {
+    await Print.printAsync({ uri });
   }
+  return true;
+}
+
+const PORTION_LABELS: Record<string, { name: string; example: string }> = {
+  lacteo_bajo_grasa: { name: 'Lácteo bajo en grasa', example: 'Leche descremada, yogur 0%' },
+  lacteo_alto_grasa: { name: 'Lácteo alto en grasa', example: 'Leche entera, yogur entero' },
+  carne_baja_grasa: { name: 'Carne magra / bajas grasas', example: 'Pechuga de pollo, atún al agua, claras' },
+  carne_media_grasa: { name: 'Carne semi-grasa', example: 'Huevo entero, pollo con piel' },
+  carne_alta_grasa: { name: 'Carne alta en grasa', example: 'Cortes grasos, embutidos' },
+  legumbres: { name: 'Legumbres', example: 'Lentejas, garbanzos, porotos' },
+  cereales_sin_grasa: { name: 'Cereal sin grasa', example: 'Arroz, avena, marraqueta, papa' },
+  cereales_con_grasa: { name: 'Cereal con grasa', example: 'Pan de molde, galletas, granola' },
+  verdura_general: { name: 'Verdura general', example: 'Zanahoria, brócoli, espinaca' },
+  verdura_libre: { name: 'Verdura libre', example: 'Lechuga, pepino, apio, tomate' },
+  fruta: { name: 'Fruta', example: 'Manzana, naranja, plátano' },
+  grasa_sin_cho: { name: 'Grasa sin CHO', example: 'Aceite vegetal, palta, aceitunas' },
+  grasa_con_cho: { name: 'Grasa con CHO', example: 'Maní, nueces, almendras, semillas' },
+  azucar: { name: 'Azúcar / dulces', example: 'Azúcar, miel, mermelada' },
+};
+
+export async function generateMealPlanReport(patient: Partial<Patient>, plan: Partial<MealPlan>) {
+  const totalKcal = plan.total_kcal ?? plan.kcal_target ?? 0;
+  const protG = plan.prot_g ?? plan.protein_target ?? 0;
+  const choG = plan.cho_g ?? plan.cho_target ?? 0;
+  const fatG = plan.fat_g ?? plan.fat_target ?? 0;
+
+  const portionRows = Object.entries(plan.portions || {})
+    .filter(([, count]) => typeof count === 'number' && count > 0)
+    .map(([key, count]) => {
+      const meta = PORTION_LABELS[key] || {
+        name: key.replace(/_/g, ' ').toUpperCase(),
+        example: 'Porción de intercambio INTA',
+      };
+      return `
+        <tr>
+          <td><strong>${escapeHtml(meta.name)}</strong><br/><span class="sub">${escapeHtml(meta.example)}</span></td>
+          <td class="num">${count}</td>
+        </tr>`;
+    })
+    .join('');
+
+  const html = `<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <style>
+    @page { size: A4; margin: 12mm; }
+    * { box-sizing: border-box; -webkit-print-color-adjust: exact !important; print-color-adjust: exact !important; }
+    body {
+      margin: 0; padding: 20px; background: #050508; color: #f8fafc;
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+      font-size: 11px; line-height: 1.45;
+    }
+    .header { display: flex; justify-content: space-between; align-items: center; border-bottom: 2px solid ${COLORS.pink}; padding-bottom: 12px; margin-bottom: 16px; }
+    .title { font-size: 22px; font-weight: 900; margin: 0; }
+    .title span { color: ${COLORS.pink}; }
+    .sub-id { color: #94a3b8; font-size: 9px; margin-top: 4px; }
+    .grid-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-bottom: 16px; }
+    .cell { background: #0d0d14; border: 1px solid #2a2a38; padding: 10px; }
+    .lbl { color: #94a3b8; font-size: 8px; font-weight: 700; text-transform: uppercase; }
+    .val { font-size: 14px; font-weight: 900; margin-top: 3px; color: #ffffff; }
+    table { width: 100%; border-collapse: collapse; background: #0d0d14; border: 1px solid #2a2a38; }
+    th { background: ${COLORS.pink}; color: #050508; text-align: left; padding: 8px 10px; font-size: 9px; text-transform: uppercase; letter-spacing: 1px; }
+    td { padding: 8px 10px; border-bottom: 1px solid #1e1e2b; color: #f8fafc; }
+    td.num { text-align: right; font-weight: 900; font-size: 13px; color: ${COLORS.neon}; width: 90px; }
+    .sub { color: #94a3b8; font-size: 9px; }
+    .signature { margin-top: 24px; text-align: right; border-top: 1px solid #222230; padding-top: 12px; }
+    .sig-name { font-size: 12px; font-weight: 900; }
+    .sig-role { font-size: 8.5px; color: #94a3b8; }
+  </style>
+</head>
+<body>
+  <div class="header">
+    <div>
+      <h1 class="title">PLAN <span>ALIMENTARIO</span></h1>
+      <div class="sub-id">${escapeHtml(plan.title || 'Protocolo de Porciones de Intercambio INTA')} · ${escapeHtml((patient.full_name || 'Paciente').toUpperCase())}</div>
+    </div>
+    <div style="text-align:right">
+      <div style="color:${COLORS.neon};font-weight:900;font-size:16px">${totalKcal} KCAL</div>
+      <div class="sub">${plan.created_at ? new Date(plan.created_at).toLocaleDateString('es-CL') : new Date().toLocaleDateString('es-CL')}</div>
+    </div>
+  </div>
+
+  <div class="grid-4">
+    <div class="cell"><div class="lbl">CALORÍAS TOTALES</div><div class="val" style="color:${COLORS.neon}">${totalKcal} kcal</div></div>
+    <div class="cell"><div class="lbl">PROTEÍNAS</div><div class="val" style="color:${COLORS.pink}">${protG} g</div></div>
+    <div class="cell"><div class="lbl">CARBOHIDRATOS</div><div class="val" style="color:${COLORS.sky}">${choG} g</div></div>
+    <div class="cell"><div class="lbl">LÍPIDOS</div><div class="val" style="color:${COLORS.gold}">${fatG} g</div></div>
+  </div>
+
+  <table>
+    <thead>
+      <tr><th>Grupo de Alimento (Porciones de Intercambio)</th><th style="text-align:right">Porciones / Día</th></tr>
+    </thead>
+    <tbody>
+      ${portionRows || '<tr><td colspan="2">Sin porciones asignadas.</td></tr>'}
+    </tbody>
+  </table>
+
+  ${plan.notes ? `<div class="cell" style="margin-top:14px"><div class="lbl">OBSERVACIONES</div><div style="margin-top:4px">${escapeHtml(plan.notes)}</div></div>` : ''}
+
+  <div class="signature">
+    <div class="sig-name">CAMILA OLIVARES ARCE</div>
+    <div class="sig-role">NUTRICIONISTA CLÍNICA · PROTOCOLO NUTRIHORROR MINSAL</div>
+  </div>
+</body>
+</html>`;
+
+  if (Platform.OS === 'web') {
+    await Print.printAsync({ html });
+    return true;
+  }
+
+  const { uri } = await Print.printToFileAsync({ html });
+  const canShare = await Sharing.isAvailableAsync();
+  const safeName = (patient.full_name || 'Paciente').replace(/[^a-zA-Z0-9_-]/g, '_');
+
+  if (canShare) {
+    await Sharing.shareAsync(uri, {
+      UTI: '.pdf',
+      mimeType: 'application/pdf',
+      dialogTitle: `Plan_${safeName}.pdf`,
+    });
+  } else {
+    await Print.printAsync({ uri });
+  }
+  return true;
 }

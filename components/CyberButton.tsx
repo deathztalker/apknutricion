@@ -2,7 +2,7 @@ import React, { useRef, useEffect } from 'react';
 import { TouchableOpacity, Text, StyleSheet, Animated, Easing, View } from 'react-native';
 import { LinearGradient } from 'expo-linear-gradient';
 import { COLORS, FONTS } from '../constants/theme';
-import * as Haptics from 'expo-haptics';
+import { safeImpact, HapticStyle } from '../lib/haptics';
 
 interface CyberButtonProps {
   title: string;
@@ -19,22 +19,22 @@ export default function CyberButton({
   icon,
   style,
 }: CyberButtonProps) {
-  const pulseAnim = useRef(new Animated.Value(0)).current;
+  const pulseAnim = useRef(new Animated.Value(0.65)).current;
 
   useEffect(() => {
     const loop = Animated.loop(
       Animated.sequence([
         Animated.timing(pulseAnim, {
           toValue: 1,
-          duration: 2000,
+          duration: 1800,
           easing: Easing.inOut(Easing.ease),
-          useNativeDriver: false,
+          useNativeDriver: true,
         }),
         Animated.timing(pulseAnim, {
-          toValue: 0,
-          duration: 2000,
+          toValue: 0.65,
+          duration: 1800,
           easing: Easing.inOut(Easing.ease),
-          useNativeDriver: false,
+          useNativeDriver: true,
         }),
       ])
     );
@@ -46,19 +46,14 @@ export default function CyberButton({
     };
   }, []);
 
-  const shadowOpacity = pulseAnim.interpolate({
-    inputRange: [0, 1],
-    outputRange: [0.3, 0.8],
-  });
-
   const handlePress = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
+    safeImpact(HapticStyle.Medium);
     onPress();
   };
 
   return (
     <TouchableOpacity onPress={handlePress} activeOpacity={0.75} style={[styles.container, style]}>
-      <Animated.View style={[styles.glow, { shadowColor: color, shadowOpacity, borderColor: color }]}>
+      <Animated.View style={[styles.glow, { borderColor: color, opacity: pulseAnim }]}>
         <LinearGradient
           colors={[`${color}22`, `${color}08`, 'transparent']}
           style={StyleSheet.absoluteFill}
@@ -79,15 +74,11 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
     position: 'relative',
-    borderRadius: 0,
   },
   glow: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(0, 0, 0, 0.85)',
     borderWidth: 2,
-    borderRadius: 0,
-    shadowRadius: 15,
-    shadowOffset: { width: 0, height: 0 },
   },
   content: {
     flexDirection: 'row',

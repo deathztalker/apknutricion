@@ -1,12 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, ActivityIndicator, TouchableOpacity, Dimensions, Modal, TextInput, Alert, Platform } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, ActivityIndicator, TouchableOpacity, Dimensions, Modal, Alert, Platform, KeyboardAvoidingView } from 'react-native';
 import { useLocalSearchParams, router } from 'expo-router';
-import { COLORS, SHADOWS, FONTS, RADIUS } from '../../../../constants/theme';
-import { biochemicalService } from '../../../../lib/supabase';
-import * as Haptics from 'expo-haptics';
+import { COLORS, FONTS, RADIUS } from '../../../../constants/theme';
+import { biochemicalService, patientService } from '../../../../lib/supabase';
+import { labStatus, LAB_RANGES, formatDate, calcHOMAIR } from '../../../../lib/calculations';
+import { safeSelection, safeImpact, HapticStyle } from '../../../../lib/haptics';
 import { LineChart } from 'react-native-chart-kit';
 import { Ionicons } from '@expo/vector-icons';
-import { LinearGradient } from 'expo-linear-gradient';
 import NeuralBackground from '../../../../components/NeuralBackground';
 import { useAuthStore } from '../../../../store/authStore';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -18,12 +18,21 @@ export default function LabsTerminal() {
   const { session } = useAuthStore();
   const insets = useSafeAreaInsets();
   const [records, setRecords] = useState<any[]>([]);
+  const [patientSex, setPatientSex] = useState<'M' | 'F' | ''>('');
   const [loading, setLoading] = useState(true);
   const [modalVisible, setModalVisible] = useState(false);
   const [saving, setSaving] = useState(false);
   const [newLab, setNewLab] = useState({
-    glucose_mg: '', hba1c: '', total_chol: '', triglycerides: '',
-    uric_acid: '', tsh: '', vitamin_d: '',
+    glucose_mg: '',
+    insulin_u: '',
+    hba1c: '',
+    total_chol: '',
+    hdl: '',
+    ldl: '',
+    triglycerides: '',
+    uric_acid: '',
+    tsh: '',
+    vitamin_d: '',
   });
 
   useEffect(() => {
@@ -32,9 +41,13 @@ export default function LabsTerminal() {
 
   const fetchLabs = async () => {
     try {
-      const { data, error } = await biochemicalService.getByPatient(id);
-      if (error) throw error;
-      setRecords(data || []);
+      const [labRes, patRes] = await Promise.all([
+        biochemicalService.getByPatient(id),
+        patientService.getById(id),
+      ]);
+      if (labRes.error) throw labRes.error;
+      setRecords(labRes.data || []);
+      setPatientSex((patRes.data?.sex as 'M' | 'F' | '') || '');
     } catch (error) {
       console.error('Error fetching labs:', error);
     } finally {
@@ -47,28 +60,48 @@ export default function LabsTerminal() {
     try {
       if (!session?.user) throw new Error('No autorizado');
 
+      const num = (v: string) => {
+        const parsed = parseFloat(v.replace(',', '.'));
+        return isNaN(parsed) ? null : parsed;
+      };
+      const glucose_mg = num(newLab.glucose_mg);
+      const insulin_u = num(newLab.insulin_u);
+      const homa = glucose_mg && insulin_u ? calcHOMAIR(glucose_mg, insulin_u)?.value ?? null : null;
+
       const { error } = await biochemicalService.create({
         patient_id: id,
         user_id: session.user.id,
         exam_date: new Date().toISOString(),
-        glucose_mg: parseFloat(newLab.glucose_mg) || null,
-        hba1c: parseFloat(newLab.hba1c) || null,
-        total_chol: parseFloat(newLab.total_chol) || null,
-        triglycerides: parseFloat(newLab.triglycerides) || null,
-        uric_acid: parseFloat(newLab.uric_acid) || null,
-        tsh: parseFloat(newLab.tsh) || null,
-        vitamin_d: parseFloat(newLab.vitamin_d) || null,
+        glucose_mg,
+        insulin_u,
+        homa_ir: homa,
+        hba1c: num(newLab.hba1c),
+        total_chol: num(newLab.total_chol),
+        hdl: num(newLab.hdl),
+        ldl: num(newLab.ldl),
+        triglycerides: num(newLab.triglycerides),
+        uric_acid: num(newLab.uric_acid),
+        tsh: num(newLab.tsh),
+        vitamin_d: num(newLab.vitamin_d),
       });
 
       if (error) throw error;
 
       setModalVisible(false);
       setNewLab({
-        glucose_mg: '', hba1c: '', total_chol: '', triglycerides: '',
-        uric_acid: '', tsh: '', vitamin_d: '',
+        glucose_mg: '',
+        insulin_u: '',
+        hba1c: '',
+        total_chol: '',
+        hdl: '',
+        ldl: '',
+        triglycerides: '',
+        uric_acid: '',
+        tsh: '',
+        vitamin_d: '',
       });
       fetchLabs();
-      Alert.alert('SINCRONIZACIÓN EXITOSA', 'Telemetría bioquímica inyectada en el núcleo.');
+      Alert.alert('SINCRONIZACIÓN EXITOSA', 'Telemetría bioquímica guardada.');
     } catch (error: any) {
       Alert.alert('FALLO DE VÍNCULO', error.message);
     } finally {
@@ -85,13 +118,18 @@ export default function LabsTerminal() {
     );
   }
 
+  const validGlucoseRecords = records.filter(
+    (r) => typeof r.glucose_mg === 'number' && isFinite(r.glucose_mg) && r.glucose_mg > 0
+  );
+
   const glucoseData = {
-    labels: records.length > 0 
-      ? records.slice(0, 6).reverse().map(r => new Date(r.exam_date).toLocaleDateString('es-CL', { day: '2-digit', month: 'short' }))
-      : [],
+    labels: validGlucoseRecords.slice(0, 6).reverse().map((r) => {
+      const d = r.exam_date ? new Date(r.exam_date) : null;
+      return d && !isNaN(d.getTime()) ? d.toLocaleDateString('es-CL', { day: '2-digit', month: 'short' }) : '--';
+    }),
     datasets: [{
-      data: records.length > 0 
-        ? records.slice(0, 6).reverse().map(r => r.glucose_mg || 0)
+      data: validGlucoseRecords.length > 0
+        ? validGlucoseRecords.slice(0, 6).reverse().map((r) => r.glucose_mg!)
         : [0],
       color: () => COLORS.neon,
       strokeWidth: 2
@@ -105,7 +143,7 @@ export default function LabsTerminal() {
           <TouchableOpacity 
             style={{ marginRight: 15 }} 
             onPress={() => {
-              Haptics.selectionAsync();
+              safeSelection();
               router.back();
             }}
           >
@@ -122,7 +160,7 @@ export default function LabsTerminal() {
           {/* Glucose Trend */}
           <View style={styles.panel}>
             <Text style={styles.panelTitle}>TENDENCIA DE GLUCOSA (mg/dL)</Text>
-            {records.length > 1 ? (
+            {validGlucoseRecords.length > 1 ? (
               <LineChart
                 data={glucoseData}
                 width={SCREEN_WIDTH - 60}
@@ -144,16 +182,38 @@ export default function LabsTerminal() {
             {records.map((r) => (
               <View key={r.id} style={styles.labCard}>
                 <View style={styles.labHeader}>
-                  <Text style={styles.labDate}>{new Date(r.exam_date).toLocaleDateString('es-CL', { dateStyle: 'medium' }).toUpperCase()}</Text>
-                  <Ionicons name="shield-checkmark" size={14} color={COLORS.neon} />
+                  <Text style={styles.labDate}>{formatDate(r.exam_date).toUpperCase()}</Text>
+                  <TouchableOpacity
+                    onPress={() => {
+                      safeImpact(HapticStyle.Medium);
+                      Alert.alert('ELIMINAR REGISTRO', '¿Eliminar este análisis bioquímico?', [
+                        { text: 'Cancelar', style: 'cancel' },
+                        {
+                          text: 'Eliminar',
+                          style: 'destructive',
+                          onPress: async () => {
+                            await biochemicalService.delete(r.id);
+                            fetchLabs();
+                          },
+                        },
+                      ]);
+                    }}
+                  >
+                    <Ionicons name="trash-outline" size={18} color={COLORS.crimson} />
+                  </TouchableOpacity>
                 </View>
                 <View style={styles.labGrid}>
-                  <LabItem label="GLUCOSA" value={r.glucose_mg} unit="mg/dL" />
-                  <LabItem label="HbA1c" value={r.hba1c} unit="%" />
-                  <LabItem label="COLESTEROL" value={r.total_chol} unit="mg/dL" />
-                  <LabItem label="TRIGLICÉRIDOS" value={r.triglycerides} unit="mg/dL" />
-                  <LabItem label="ÁC. ÚRICO" value={r.uric_acid} unit="mg/dL" />
-                  <LabItem label="TSH" value={r.tsh} unit="uUI/mL" />
+                  <LabItem label="GLUCOSA" value={r.glucose_mg} unit="mg/dL" evalInfo={labStatus(r.glucose_mg, LAB_RANGES.glucose)} />
+                  <LabItem label="INSULINA" value={r.insulin_u} unit="µUI/mL" />
+                  <LabItem label="HOMA-IR" value={r.homa_ir} unit="" evalInfo={labStatus(r.homa_ir, LAB_RANGES.homa_ir)} />
+                  <LabItem label="HbA1c" value={r.hba1c} unit="%" evalInfo={labStatus(r.hba1c, LAB_RANGES.hba1c)} />
+                  <LabItem label="COLESTEROL" value={r.total_chol} unit="mg/dL" evalInfo={labStatus(r.total_chol, LAB_RANGES.total_chol)} />
+                  <LabItem label="HDL" value={r.hdl} unit="mg/dL" evalInfo={labStatus(r.hdl, patientSex === 'F' ? LAB_RANGES.hdl_f : LAB_RANGES.hdl_m)} />
+                  <LabItem label="LDL" value={r.ldl} unit="mg/dL" evalInfo={labStatus(r.ldl, LAB_RANGES.ldl)} />
+                  <LabItem label="TRIGLICÉRIDOS" value={r.triglycerides} unit="mg/dL" evalInfo={labStatus(r.triglycerides, LAB_RANGES.triglycerides)} />
+                  <LabItem label="ÁC. ÚRICO" value={r.uric_acid} unit="mg/dL" evalInfo={labStatus(r.uric_acid, patientSex === 'F' ? LAB_RANGES.uric_acid_f : LAB_RANGES.uric_acid_m)} />
+                  <LabItem label="TSH" value={r.tsh} unit="uUI/mL" evalInfo={labStatus(r.tsh, LAB_RANGES.tsh)} />
+                  <LabItem label="VITAMINA D" value={r.vitamin_d} unit="ng/mL" evalInfo={labStatus(r.vitamin_d, LAB_RANGES.vitamin_d)} />
                 </View>
               </View>
             ))}
@@ -173,17 +233,21 @@ export default function LabsTerminal() {
           visible={modalVisible}
           onRequestClose={() => setModalVisible(false)}
         >
-          <View style={styles.modalOverlay}>
+          <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.modalOverlay}>
             <View style={styles.modalView}>
               <Text style={styles.modalTitle}>INGRESAR DATOS LAB</Text>
               
-              <ScrollView contentContainerStyle={{ gap: 15 }} showsVerticalScrollIndicator={false}>
+              <ScrollView contentContainerStyle={{ gap: 15 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
                 <LabInput label="GLUCOSA (mg/dL)" value={newLab.glucose_mg} onChange={(v: string) => setNewLab({...newLab, glucose_mg: v})} />
+                <LabInput label="INSULINA (µUI/mL)" value={newLab.insulin_u} onChange={(v: string) => setNewLab({...newLab, insulin_u: v})} />
                 <LabInput label="HbA1c (%)" value={newLab.hba1c} onChange={(v: string) => setNewLab({...newLab, hba1c: v})} />
                 <LabInput label="COL. TOTAL (mg/dL)" value={newLab.total_chol} onChange={(v: string) => setNewLab({...newLab, total_chol: v})} />
+                <LabInput label="HDL (mg/dL)" value={newLab.hdl} onChange={(v: string) => setNewLab({...newLab, hdl: v})} />
+                <LabInput label="LDL (mg/dL)" value={newLab.ldl} onChange={(v: string) => setNewLab({...newLab, ldl: v})} />
                 <LabInput label="TRIGLICÉRIDOS (mg/dL)" value={newLab.triglycerides} onChange={(v: string) => setNewLab({...newLab, triglycerides: v})} />
                 <LabInput label="ÁCIDO ÚRICO (mg/dL)" value={newLab.uric_acid} onChange={(v: string) => setNewLab({...newLab, uric_acid: v})} />
                 <LabInput label="TSH (uUI/mL)" value={newLab.tsh} onChange={(v: string) => setNewLab({...newLab, tsh: v})} />
+                <LabInput label="VITAMINA D (ng/mL)" value={newLab.vitamin_d} onChange={(v: string) => setNewLab({...newLab, vitamin_d: v})} />
               </ScrollView>
 
               <View style={styles.modalActions}>
@@ -202,18 +266,21 @@ export default function LabsTerminal() {
                 </TouchableOpacity>
               </View>
             </View>
-          </View>
+          </KeyboardAvoidingView>
         </Modal>
       </View>
     </NeuralBackground>
   );
 }
 
-function LabItem({ label, value, unit }: any) {
+function LabItem({ label, value, unit, evalInfo }: any) {
   return (
     <View style={styles.labItem}>
       <Text style={styles.labLabel}>{label}</Text>
-      <Text style={styles.labValue}>{value || '—'} <Text style={styles.labUnit}>{unit}</Text></Text>
+      <Text style={styles.labValue}>{value ?? '—'} <Text style={styles.labUnit}>{unit}</Text></Text>
+      {value != null && evalInfo && evalInfo.status !== '—' && (
+        <Text style={{ fontSize: 10, fontWeight: '800', color: evalInfo.color }}>{evalInfo.status}</Text>
+      )}
     </View>
   );
 }

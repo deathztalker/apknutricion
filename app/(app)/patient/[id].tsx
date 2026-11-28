@@ -1,16 +1,17 @@
-import React, { useEffect, useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, ActivityIndicator, TouchableOpacity, Dimensions, Platform, Alert, Modal, InteractionManager } from 'react-native';
-import { useLocalSearchParams, router } from 'expo-router';
-import { COLORS, SHADOWS, FONTS } from '../../../constants/theme';
-import { patientService, recordService, mealPlanService } from '../../../lib/supabase';
-import { Patient, ClinicalRecord, CalculationResult, AIAnalysis } from '../../../types';
+import React, { useState, useCallback } from 'react';
+import { View, Text, ScrollView, StyleSheet, ActivityIndicator, TouchableOpacity, Dimensions, Platform, Alert, Modal, InteractionManager, TextInput } from 'react-native';
+import { useLocalSearchParams, router, useFocusEffect } from 'expo-router';
+import { COLORS, SHADOWS, FONTS, INSURANCE_OPTIONS, RADIUS } from '../../../constants/theme';
+import { patientService, recordService, mealPlanService, biochemicalService, lifestyleService, computeAgeFromBirthDate } from '../../../lib/supabase';
+import { Patient, ClinicalRecord, AIAnalysis, BiochemicalRecord, LifestyleRecord } from '../../../types';
 import { LineChart } from 'react-native-chart-kit';
 import { Ionicons } from '@expo/vector-icons';
 import { LinearGradient } from 'expo-linear-gradient';
 import NeuralBackground from '@/components/NeuralBackground';
-import { generateClinicalReport } from '../../../lib/reports';
-import { calculateAll } from '../../../lib/calculations';
+import { generateClinicalReport, generateMealPlanReport } from '../../../lib/reports';
+import { calculateAll, formatDate, formatChileanRUT, validateChileanRUT } from '../../../lib/calculations';
 import CyberButton from '../../../components/CyberButton';
+import { safeImpact, safeSelection, HapticStyle } from '../../../lib/haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 const SCREEN_WIDTH = Dimensions.get('window').width;
@@ -21,48 +22,154 @@ export default function PatientDossier() {
   const [patient, setPatient] = useState<Patient | null>(null);
   const [records, setRecords] = useState<ClinicalRecord[]>([]);
   const [mealPlans, setMealPlans] = useState<any[]>([]);
+  const [bioRecords, setBioRecords] = useState<BiochemicalRecord[]>([]);
+  const [lifestyleRecords, setLifestyleRecords] = useState<LifestyleRecord[]>([]);
   const [loading, setLoading] = useState(true);
   const [selectedPlan, setSelectedPlan] = useState<any | null>(null);
+  const [selectedRecord, setSelectedRecord] = useState<ClinicalRecord | null>(null);
 
-  useEffect(() => {
-    const fetchData = async () => {
-      try {
-        const [pRes, rRes, mRes] = await Promise.all([
-          patientService.getById(id),
-          recordService.getByPatient(id, 20),
-          mealPlanService.getByPatient(id)
-        ]);
-        if (pRes.error) throw pRes.error;
-        if (rRes.error) throw rRes.error;
-        if (mRes.error) throw mRes.error;
+  const [editVisible, setEditVisible] = useState(false);
+  const [savingEdit, setSavingEdit] = useState(false);
+  const [editForm, setEditForm] = useState({
+    full_name: '',
+    rut: '',
+    birth_date: '',
+    sex: 'M' as 'M' | 'F' | '',
+    insurance: 'FONASA',
+    commune: '',
+    phone: '',
+    notes: '',
+  });
 
-        setPatient(pRes.data);
-        setRecords(rRes.data || []);
-        setMealPlans(mRes.data || []);
-      } catch (error) {
-        console.error('Error fetching dossier:', error);
-        Alert.alert("ACCESO DENEGADO", "No se pudo recuperar el expediente del núcleo.");
-      } finally {
-        setLoading(false);
-      }
-    };
-    const task = InteractionManager.runAfterInteractions(() => {
-      fetchData();
-    });
-    return () => task.cancel();
+  const fetchData = useCallback(async () => {
+    try {
+      const [pRes, rRes, mRes, bRes, lRes] = await Promise.all([
+        patientService.getById(id),
+        recordService.getByPatient(id, 20),
+        mealPlanService.getByPatient(id),
+        biochemicalService.getByPatient(id),
+        lifestyleService.getByPatient(id),
+      ]);
+      if (pRes.error) throw pRes.error;
+      if (rRes.error) throw rRes.error;
+      if (mRes.error) throw mRes.error;
+      if (bRes.error) throw bRes.error;
+      if (lRes.error) throw lRes.error;
+
+      setPatient(pRes.data);
+      setRecords(rRes.data || []);
+      setMealPlans(mRes.data || []);
+      setBioRecords(bRes.data || []);
+      setLifestyleRecords(lRes.data || []);
+    } catch (error) {
+      console.error('Error fetching dossier:', error);
+      Alert.alert("ACCESO DENEGADO", "No se pudo recuperar el expediente del núcleo.");
+    } finally {
+      setLoading(false);
+    }
   }, [id]);
 
-  const handleGeneratePDF = async () => {
-    if (!patient || records.length === 0) return;
-    
+  useFocusEffect(
+    useCallback(() => {
+      const task = InteractionManager.runAfterInteractions(() => {
+        fetchData();
+      });
+      return () => task.cancel();
+    }, [fetchData])
+  );
+
+  const openEditModal = () => {
+    if (!patient) return;
+    setEditForm({
+      full_name: patient.full_name || '',
+      rut: patient.rut || '',
+      birth_date: patient.birth_date || '',
+      sex: patient.sex || 'M',
+      insurance: patient.insurance || 'FONASA',
+      commune: patient.commune || '',
+      phone: patient.phone || '',
+      notes: patient.notes || '',
+    });
+    setEditVisible(true);
+  };
+
+  const handleSaveEdit = async () => {
+    if (!patient?.id || !editForm.full_name.trim() || !editForm.sex) {
+      Alert.alert('DATOS INCOMPLETOS', 'Nombre y Genotipo son obligatorios.');
+      return;
+    }
+
+    let nextAge = patient.age;
+    if (editForm.birth_date.trim()) {
+      const computed = computeAgeFromBirthDate(editForm.birth_date);
+      if (computed === undefined) {
+        Alert.alert('FECHA INVÁLIDA', 'Usa formato YYYY-MM-DD o DD/MM/YYYY.');
+        return;
+      }
+      nextAge = computed;
+    }
+
+    let formattedRut = editForm.rut.trim();
+    if (formattedRut) {
+      if (!validateChileanRUT(formattedRut)) {
+        Alert.alert('RUT INVÁLIDO', 'El dígito verificador chileno (Módulo 11) no coincide.');
+        return;
+      }
+      formattedRut = formatChileanRUT(formattedRut);
+    }
+
+    setSavingEdit(true);
     try {
-      const latest = records[0];
-      // Re-calculate results for PDF to ensure all calculated fields are present
-      const calc = calculateAll(latest as any, patient.age, patient.sex as any);
-      
-      // Re-parse AI analysis if it exists as string
+      await patientService.update(patient.id, {
+        full_name: editForm.full_name.trim(),
+        rut: formattedRut || undefined,
+        birth_date: editForm.birth_date.trim() || undefined,
+        age: nextAge,
+        sex: editForm.sex,
+        insurance: editForm.insurance || 'FONASA',
+        commune: editForm.commune.trim() || undefined,
+        phone: editForm.phone.trim() || undefined,
+        notes: editForm.notes.trim() || undefined,
+      });
+      setEditVisible(false);
+      await fetchData();
+      Alert.alert('ACTUALIZADO', 'Datos del sujeto guardados.');
+    } catch (e: any) {
+      Alert.alert('ERROR', e?.message || 'No se pudo actualizar el sujeto.');
+    } finally {
+      setSavingEdit(false);
+    }
+  };
+
+  const handleDeletePatient = () => {
+    if (!patient?.id) return;
+    safeImpact(HapticStyle.Heavy);
+    Alert.alert(
+      'ELIMINAR SUJETO',
+      `¿Eliminar a ${patient.full_name} y todo su historial clínico, planes y laboratorios? Esta acción no se puede deshacer.`,
+      [
+        { text: 'Cancelar', style: 'cancel' },
+        {
+          text: 'Eliminar',
+          style: 'destructive',
+          onPress: async () => {
+            await patientService.softDelete(patient.id!);
+            router.replace('/(app)/dashboard');
+          },
+        },
+      ]
+    );
+  };
+
+  const handleGeneratePDF = async (targetRecord?: ClinicalRecord) => {
+    const chosen = targetRecord || records[0];
+    if (!patient || !chosen) return;
+
+    try {
+      const calc = calculateAll(chosen as any, patient.age, patient.sex as any);
+
       let ai: AIAnalysis = {
-        summary: latest.ai_analysis || 'No se registra análisis previo.',
+        summary: chosen.ai_analysis || 'No se registra análisis previo.',
         alerts: [],
         recommendations: [],
         nutritional_diagnosis: 'Evaluación de rutina.',
@@ -71,7 +178,28 @@ export default function PatientDossier() {
         raw_text: ''
       };
 
-      await generateClinicalReport(patient, latest, calc, ai, records);
+      if (chosen.ai_analysis) {
+        try {
+          const parsed = JSON.parse(chosen.ai_analysis);
+          if (parsed && typeof parsed === 'object' && parsed.summary) {
+            ai = {
+              summary: parsed.summary,
+              alerts: Array.isArray(parsed.alerts) ? parsed.alerts : [],
+              recommendations: Array.isArray(parsed.recommendations) ? parsed.recommendations : [],
+              nutritional_diagnosis: parsed.nutritional_diagnosis || 'Evaluación de rutina.',
+              goals: Array.isArray(parsed.goals) ? parsed.goals : [],
+              meal_plan_hints: parsed.meal_plan_hints,
+              education_topics: parsed.education_topics,
+              follow_up: parsed.follow_up || '',
+              raw_text: parsed.raw_text || chosen.ai_analysis,
+            };
+          }
+        } catch {
+          // Keep plain-text fallback
+        }
+      }
+
+      await generateClinicalReport(patient, chosen, calc, ai, records);
     } catch (error) {
       console.error('PDF Error:', error);
       Alert.alert('FALLO DE EXTRACCIÓN', 'No se pudo generar el dossier PDF.');
@@ -87,15 +215,35 @@ export default function PatientDossier() {
     );
   }
 
+  if (!patient) {
+    return (
+      <NeuralBackground>
+        <View style={styles.center}>
+          <Ionicons name="skull-outline" size={64} color={COLORS.crimson} />
+          <Text style={styles.loadingText}>SUJETO NO ENCONTRADO</Text>
+          <CyberButton title="VOLVER" onPress={() => router.back()} color={COLORS.crimson} style={{ width: 200 }} />
+        </View>
+      </NeuralBackground>
+    );
+  }
+
   const latest = records[0];
-  
+
+  const validWeightRecords = records.filter(
+    (r) => typeof r.weight_kg === 'number' && isFinite(r.weight_kg) && r.weight_kg > 0
+  );
+
+  const formatShortDate = (dateStr?: string) => {
+    if (!dateStr) return '--';
+    const d = new Date(dateStr);
+    return isNaN(d.getTime()) ? '--' : d.toLocaleDateString('es-CL', { month: 'short' });
+  };
+
   const weightData = {
-    labels: records.length > 0 
-      ? records.slice(0, 6).reverse().map(r => new Date(r.record_date!).toLocaleDateString('es-CL', { month: 'short' }))
-      : [],
+    labels: validWeightRecords.slice(0, 6).reverse().map((r) => formatShortDate(r.record_date)),
     datasets: [{
-      data: records.length > 0 
-        ? records.slice(0, 6).reverse().map(r => r.weight_kg || 0)
+      data: validWeightRecords.length > 0
+        ? validWeightRecords.slice(0, 6).reverse().map((r) => r.weight_kg!)
         : [0],
       color: () => COLORS.crimson,
       strokeWidth: 4
@@ -120,9 +268,18 @@ export default function PatientDossier() {
             <Text style={{ color: COLORS.crimson, fontWeight: 'bold', letterSpacing: 1 }}>VOLVER</Text>
           </TouchableOpacity>
 
+          <View style={{ position: 'absolute', top: Math.max(insets.top, 40) + 12, right: 20, zIndex: 10, flexDirection: 'row', gap: 10 }}>
+            <TouchableOpacity style={styles.headerMiniBtn} onPress={openEditModal}>
+              <Ionicons name="create-outline" size={20} color={COLORS.sky} />
+            </TouchableOpacity>
+            <TouchableOpacity style={[styles.headerMiniBtn, { borderColor: COLORS.crimson }]} onPress={handleDeletePatient}>
+              <Ionicons name="trash-outline" size={20} color={COLORS.crimson} />
+            </TouchableOpacity>
+          </View>
+
           <View style={styles.avatarWrapper}>
             <View style={styles.avatar}>
-              <Text style={styles.avatarLetter}>{patient?.full_name[0].toUpperCase()}</Text>
+              <Text style={styles.avatarLetter}>{(patient?.full_name?.[0] || '?').toUpperCase()}</Text>
             </View>
             <View style={[styles.skullBadge, SHADOWS.crimson]}>
               <Ionicons name="skull" size={24} color={COLORS.white} />
@@ -130,7 +287,7 @@ export default function PatientDossier() {
           </View>
           
           <Text style={styles.subjectName} adjustsFontSizeToFit numberOfLines={2}>
-            {patient?.full_name.toUpperCase()}
+            {(patient?.full_name || 'SUJETO').toUpperCase()}
           </Text>
           <View style={styles.idContainer}>
             <Text style={styles.idText}>EXPEDIENTE_ID: {id?.toUpperCase()}</Text>
@@ -167,7 +324,7 @@ export default function PatientDossier() {
               <Ionicons name="pulse" size={20} color={COLORS.crimson} />
               <Text style={styles.panelTitle}>EVOLUCIÓN BIOMÉTRICA (KG)</Text>
             </View>
-            {records.length > 1 ? (
+            {validWeightRecords.length > 1 ? (
               <LineChart
                 data={weightData}
                 width={SCREEN_WIDTH - 40}
@@ -198,16 +355,19 @@ export default function PatientDossier() {
               title="PLAN DIETÉTICO"
               icon={<Ionicons name="restaurant" size={24} color={COLORS.pink} />}
               color={COLORS.pink}
-              onPress={() => router.push({
-                pathname: '/(app)/meal-plan/new',
-                params: { 
-                  patientId: id,
-                  kcal: latest?.tdee_kcal || 2000,
-                  prot: (latest?.tdee_kcal || 2000) * (latest?.macro_prot_pct || 15) / 100 / 4,
-                  cho: (latest?.tdee_kcal || 2000) * (latest?.macro_cho_pct || 55) / 100 / 4,
-                  fat: (latest?.tdee_kcal || 2000) * (latest?.macro_fat_pct || 30) / 100 / 9,
-                }
-              })}
+              onPress={() => {
+                const kcalTarget = latest?.tdee_kcal || 2000;
+                router.push({
+                  pathname: '/(app)/meal-plan/new',
+                  params: { 
+                    patientId: id,
+                    kcal: Math.round(kcalTarget),
+                    prot: Math.round((kcalTarget * (latest?.macro_prot_pct || 15)) / 100 / 4),
+                    cho: Math.round((kcalTarget * (latest?.macro_cho_pct || 55)) / 100 / 4),
+                    fat: Math.round((kcalTarget * (latest?.macro_fat_pct || 30)) / 100 / 9),
+                  }
+                });
+              }}
             />
             <CyberButton 
               title="BIOQUÍMICA"
@@ -227,7 +387,7 @@ export default function PatientDossier() {
                 title="GENERAR DOSSIER PDF"
                 icon={<Ionicons name="document-text" size={24} color={COLORS.neon} />}
                 color={COLORS.neon}
-                onPress={handleGeneratePDF}
+                onPress={() => handleGeneratePDF()}
                 style={{ marginTop: 20 }}
               />
             )}
@@ -242,20 +402,36 @@ export default function PatientDossier() {
             {mealPlans.length > 0 ? (
               <View style={{ gap: 15 }}>
                 {mealPlans.map((plan) => (
-                  <TouchableOpacity 
-                    key={plan.id} 
-                    style={styles.planItem}
-                    onPress={() => setSelectedPlan(plan)}
-                  >
-                    <View style={styles.planInfo}>
-                      <Text style={styles.planTitle}>{plan.title?.toUpperCase() || 'PLAN SIN TÍTULO'}</Text>
-                      <Text style={styles.planDate}>{new Date(plan.created_at).toLocaleDateString('es-CL')}</Text>
-                    </View>
-                    <View style={styles.planStats}>
-                      <Text style={styles.planKcal}>{plan.total_kcal || plan.kcal_target} KCAL</Text>
-                      <Ionicons name="chevron-forward" size={20} color={COLORS.pink} />
-                    </View>
-                  </TouchableOpacity>
+                  <View key={plan.id} style={styles.planItem}>
+                    <TouchableOpacity style={{ flex: 1, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' }} onPress={() => setSelectedPlan(plan)}>
+                      <View style={styles.planInfo}>
+                        <Text style={styles.planTitle}>{plan.title?.toUpperCase() || 'PLAN SIN TÍTULO'}</Text>
+                        <Text style={styles.planDate}>{formatDate(plan.created_at)}</Text>
+                      </View>
+                      <View style={styles.planStats}>
+                        <Text style={styles.planKcal}>{plan.total_kcal || plan.kcal_target} KCAL</Text>
+                        <Ionicons name="chevron-forward" size={20} color={COLORS.pink} />
+                      </View>
+                    </TouchableOpacity>
+                    <TouchableOpacity
+                      style={{ marginLeft: 10, padding: 4 }}
+                      onPress={() =>
+                        Alert.alert('ELIMINAR PLAN', '¿Eliminar este protocolo dietético?', [
+                          { text: 'Cancelar', style: 'cancel' },
+                          {
+                            text: 'Eliminar',
+                            style: 'destructive',
+                            onPress: async () => {
+                              await mealPlanService.delete(plan.id);
+                              fetchData();
+                            },
+                          },
+                        ])
+                      }
+                    >
+                      <Ionicons name="trash-outline" size={18} color={COLORS.crimson} />
+                    </TouchableOpacity>
+                  </View>
                 ))}
               </View>
             ) : (
@@ -266,20 +442,152 @@ export default function PatientDossier() {
             )}
           </View>
 
+          {/* BIOCHEMICAL SECTION */}
+          <View style={styles.panel}>
+            <View style={[styles.panelHeader, { justifyContent: 'space-between' }]}>
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 15 }}>
+                <Ionicons name="flask" size={20} color={COLORS.sky} />
+                <Text style={[styles.panelTitle, { color: COLORS.sky }]}>BIOQUÍMICA RECIENTE</Text>
+              </View>
+              <TouchableOpacity onPress={() => router.push(`/(app)/patient/${id}/labs`)}>
+                <Text style={{ color: COLORS.sky, fontSize: 11, fontWeight: '900', letterSpacing: 1 }}>HISTORIAL LAB &gt;</Text>
+              </TouchableOpacity>
+            </View>
+            {bioRecords.length > 0 ? (
+              <View style={{ gap: 12 }}>
+                {bioRecords.slice(0, 3).map((bio) => (
+                  <View key={bio.id} style={[styles.planItem, { borderLeftColor: COLORS.sky }]}>
+                    <View style={styles.planInfo}>
+                      <Text style={styles.planTitle}>
+                        {formatDate(bio.exam_date)}
+                      </Text>
+                      <Text style={styles.planDate}>
+                        {[
+                          bio.glucose_mg != null ? `Glu ${bio.glucose_mg} mg/dL` : null,
+                          bio.hba1c != null ? `HbA1c ${bio.hba1c}%` : null,
+                          bio.total_chol != null ? `CT ${bio.total_chol}` : null,
+                          bio.triglycerides != null ? `TG ${bio.triglycerides}` : null,
+                          bio.homa_ir != null ? `HOMA ${bio.homa_ir}` : null,
+                        ].filter(Boolean).join(' · ') || 'Marcadores registrados'}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={{ marginLeft: 10, padding: 4 }}
+                      onPress={() =>
+                        Alert.alert('ELIMINAR BIOQUÍMICA', '¿Eliminar este registro bioquímico?', [
+                          { text: 'Cancelar', style: 'cancel' },
+                          {
+                            text: 'Eliminar',
+                            style: 'destructive',
+                            onPress: async () => {
+                              if (bio.id) await biochemicalService.delete(bio.id);
+                              fetchData();
+                            },
+                          },
+                        ])
+                      }
+                    >
+                      <Ionicons name="trash-outline" size={18} color={COLORS.crimson} />
+                    </TouchableOpacity>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <View style={styles.noData}>
+                <Ionicons name="flask-outline" size={50} color={COLORS.dim} />
+                <Text style={styles.noDataText}>SIN REGISTROS BIOQUÍMICOS</Text>
+              </View>
+            )}
+          </View>
+
+          {/* LIFESTYLE SECTION */}
+          <View style={styles.panel}>
+            <View style={styles.panelHeader}>
+              <Ionicons name="body" size={20} color={COLORS.gold} />
+              <Text style={[styles.panelTitle, { color: COLORS.gold }]}>RUTINA VITAL (LIFESTYLE)</Text>
+            </View>
+            {lifestyleRecords.length > 0 ? (
+              <View style={{ gap: 12 }}>
+                {lifestyleRecords.slice(0, 3).map((life) => (
+                  <View key={life.id} style={[styles.planItem, { borderLeftColor: COLORS.gold }]}>
+                    <View style={styles.planInfo}>
+                      <Text style={styles.planTitle}>
+                        {life.training_type || 'RUTINA'} · SUEÑO {life.sleep_quality || '--'}
+                      </Text>
+                      <Text style={styles.planDate}>
+                        {[
+                          formatDate(life.recorded_at),
+                          life.sleep_hours != null ? `${life.sleep_hours}h sueño` : null,
+                          life.stress_level != null ? `Estrés ${life.stress_level}/10` : null,
+                          life.daily_steps != null ? `${life.daily_steps} pasos` : null,
+                        ].filter(Boolean).join(' · ')}
+                      </Text>
+                    </View>
+                    <TouchableOpacity
+                      style={{ marginLeft: 10, padding: 4 }}
+                      onPress={() =>
+                        Alert.alert('ELIMINAR HÁBITO', '¿Eliminar este registro de lifestyle?', [
+                          { text: 'Cancelar', style: 'cancel' },
+                          {
+                            text: 'Eliminar',
+                            style: 'destructive',
+                            onPress: async () => {
+                              if (life.id) await lifestyleService.delete(life.id);
+                              fetchData();
+                            },
+                          },
+                        ])
+                      }
+                    >
+                      <Ionicons name="trash-outline" size={18} color={COLORS.crimson} />
+                    </TouchableOpacity>
+                  </View>
+                ))}
+              </View>
+            ) : (
+              <View style={styles.noData}>
+                <Ionicons name="walk-outline" size={50} color={COLORS.dim} />
+                <Text style={styles.noDataText}>SIN REGISTROS DE LIFESTYLE</Text>
+              </View>
+            )}
+          </View>
+
           {/* TRANSMISSION HISTORY LOG */}
           <View style={styles.historySection}>
             <Text style={styles.sectionHeader}>LOG CRONOLÓGICO DE TRANSMISIONES</Text>
             <View style={styles.historyList}>
               {records.map((r, i) => (
-                <TouchableOpacity key={r.id} style={styles.historyItem}>
+                <TouchableOpacity key={r.id} style={styles.historyItem} onPress={() => { safeSelection(); setSelectedRecord(r); }}>
                   <View style={styles.historyGlow} />
                   <View style={styles.historyHeader}>
-                    <Text style={styles.historyDate}>{new Date(r.record_date!).toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' }).toUpperCase()}</Text>
-                    <View style={[styles.statusDot, { backgroundColor: i === 0 ? COLORS.crimson : COLORS.dim }]} />
+                    <Text style={styles.historyDate}>{formatDate(r.record_date).toUpperCase()}</Text>
+                    <View style={{ flexDirection: 'row', alignItems: 'center', gap: 10 }}>
+                      <View style={[styles.statusDot, { backgroundColor: i === 0 ? COLORS.crimson : COLORS.dim }]} />
+                      <TouchableOpacity
+                        onPress={(e) => {
+                          e.stopPropagation?.();
+                          Alert.alert('ELIMINAR FICHA', '¿Eliminar esta ficha clínica del historial?', [
+                            { text: 'Cancelar', style: 'cancel' },
+                            {
+                              text: 'Eliminar',
+                              style: 'destructive',
+                              onPress: async () => {
+                                if (r.id) await recordService.delete(r.id);
+                                fetchData();
+                              },
+                            },
+                          ]);
+                        }}
+                      >
+                        <Ionicons name="trash-outline" size={16} color={COLORS.crimson} />
+                      </TouchableOpacity>
+                    </View>
                   </View>
                   <View style={styles.historyInfo}>
-                    <Text style={styles.historySummary}>IMC: {r.bmi} // {r.bmi_status?.toUpperCase()}</Text>
-                    <Text style={styles.historySub}>PESO: {r.weight_kg}KG</Text>
+                    <Text style={styles.historySummary}>IMC: {r.bmi ?? '--'} // {r.bmi_status?.toUpperCase() || 'SIN ESTADO'}</Text>
+                    <Text style={styles.historySub}>
+                      PESO: {r.weight_kg ?? '--'} KG · VCT: {r.tdee_kcal ?? '--'} KCAL (Tocar para ver)
+                    </Text>
                   </View>
                 </TouchableOpacity>
               ))}
@@ -325,8 +633,159 @@ export default function PatientDossier() {
                       )
                     ))}
                   </View>
+
+                  <TouchableOpacity
+                    style={[styles.saveEditBtn, { backgroundColor: COLORS.pink, marginTop: 24 }]}
+                    onPress={async () => {
+                      try {
+                        await generateMealPlanReport(patient, selectedPlan);
+                      } catch (e: any) {
+                        Alert.alert('ERROR PDF', e?.message || 'No se pudo exportar el plan alimentario.');
+                      }
+                    }}
+                  >
+                    <Text style={styles.saveEditTxt}>EXPORTAR PLAN EN PDF</Text>
+                  </TouchableOpacity>
                 </ScrollView>
               )}
+            </View>
+          </View>
+        </Modal>
+
+        {/* MODAL PARA DETALLE DE FICHA CLÍNICA */}
+        <Modal
+          visible={!!selectedRecord}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setSelectedRecord(null)}
+        >
+          <View style={styles.modalOverlay}>
+            <View style={[styles.modalContent, { borderColor: COLORS.neon }]}>
+              <View style={[styles.modalHeader, { borderBottomColor: COLORS.neon }]}>
+                <Text style={styles.modalTitle}>DETALLE DE EVALUACIÓN</Text>
+                <TouchableOpacity onPress={() => setSelectedRecord(null)}>
+                  <Ionicons name="close" size={28} color={COLORS.white} />
+                </TouchableOpacity>
+              </View>
+              {selectedRecord && (
+                <ScrollView style={{ padding: 20 }}>
+                  <Text style={[styles.detailLabel, { color: COLORS.neon }]}>
+                    FECHA: {formatDate(selectedRecord.record_date).toUpperCase()}
+                  </Text>
+                  <View style={styles.detailStats}>
+                    <DetailStat label="PESO" val={`${selectedRecord.weight_kg ?? '--'}kg`} color={COLORS.white} />
+                    <DetailStat label="IMC" val={selectedRecord.bmi ?? '--'} color={COLORS.crimson} />
+                    <DetailStat label="% GRASA" val={`${selectedRecord.fat_percent ?? '--'}%`} color={COLORS.pink} />
+                    <DetailStat label="VCT" val={selectedRecord.tdee_kcal ?? '--'} color={COLORS.neon} />
+                  </View>
+
+                  <View style={[styles.portionsGrid, { marginTop: 18 }]}>
+                    <View style={styles.portionRow}>
+                      <Text style={styles.portionName}>ESTADO IMC</Text>
+                      <Text style={styles.portionVal}>{selectedRecord.bmi_status || '--'}</Text>
+                    </View>
+                    <View style={styles.portionRow}>
+                      <Text style={styles.portionName}>CINTURA / RIESGO CV</Text>
+                      <Text style={styles.portionVal}>{selectedRecord.waist_cm ? `${selectedRecord.waist_cm} cm` : '--'} ({selectedRecord.cv_risk || '--'})</Text>
+                    </View>
+                    <View style={styles.portionRow}>
+                      <Text style={styles.portionName}>PRESIÓN ARTERIAL</Text>
+                      <Text style={styles.portionVal}>{selectedRecord.systolic_bp || '--'}/{selectedRecord.diastolic_bp || '--'} mmHg</Text>
+                    </View>
+                    <View style={styles.portionRow}>
+                      <Text style={styles.portionName}>TFG / KDIGO</Text>
+                      <Text style={styles.portionVal}>{selectedRecord.gfr ?? '--'} ({selectedRecord.kdigo_stage || '--'})</Text>
+                    </View>
+                    {selectedRecord.pathologies?.length ? (
+                      <View style={styles.portionRow}>
+                        <Text style={styles.portionName}>PATOLOGÍAS</Text>
+                        <Text style={[styles.portionVal, { maxWidth: '60%', textAlign: 'right' }]}>{selectedRecord.pathologies.join(', ')}</Text>
+                      </View>
+                    ) : null}
+                    {selectedRecord.professional_indications ? (
+                      <View style={{ marginTop: 12 }}>
+                        <Text style={styles.detailLabel}>INDICACIONES:</Text>
+                        <Text style={{ color: COLORS.bone, fontSize: 12, lineHeight: 18 }}>{selectedRecord.professional_indications}</Text>
+                      </View>
+                    ) : null}
+                  </View>
+
+                  <TouchableOpacity
+                    style={[styles.saveEditBtn, { backgroundColor: COLORS.neon, marginTop: 22 }]}
+                    onPress={() => handleGeneratePDF(selectedRecord)}
+                  >
+                    <Text style={styles.saveEditTxt}>GENERAR PDF DE ESTA FICHA</Text>
+                  </TouchableOpacity>
+                </ScrollView>
+              )}
+            </View>
+          </View>
+        </Modal>
+
+        {/* MODAL PARA EDITAR SUJETO */}
+        <Modal
+          visible={editVisible}
+          transparent
+          animationType="fade"
+          onRequestClose={() => setEditVisible(false)}
+        >
+          <View style={styles.modalOverlay}>
+            <View style={[styles.modalContent, { borderColor: COLORS.sky }]}>
+              <View style={[styles.modalHeader, { borderBottomColor: COLORS.sky }]}>
+                <Text style={styles.modalTitle}>EDITAR SUJETO</Text>
+                <TouchableOpacity onPress={() => setEditVisible(false)}>
+                  <Ionicons name="close" size={26} color={COLORS.white} />
+                </TouchableOpacity>
+              </View>
+              <ScrollView style={{ padding: 18 }}>
+                <Text style={styles.editLbl}>NOMBRE COMPLETO</Text>
+                <TextInput style={styles.editInput} value={editForm.full_name} onChangeText={(v) => setEditForm({ ...editForm, full_name: v })} placeholderTextColor={COLORS.dim} />
+
+                <Text style={styles.editLbl}>RUT CHILENO (OPCIONAL)</Text>
+                <TextInput style={styles.editInput} value={editForm.rut} onChangeText={(v) => setEditForm({ ...editForm, rut: v })} placeholder="12.345.678-9" placeholderTextColor={COLORS.dim} />
+
+                <Text style={styles.editLbl}>FECHA NACIMIENTO</Text>
+                <TextInput style={styles.editInput} value={editForm.birth_date} onChangeText={(v) => setEditForm({ ...editForm, birth_date: v })} placeholder="YYYY-MM-DD" placeholderTextColor={COLORS.dim} />
+
+                <Text style={styles.editLbl}>GENOTIPO</Text>
+                <View style={{ flexDirection: 'row', gap: 10, marginBottom: 12 }}>
+                  {(['M', 'F'] as const).map((s) => (
+                    <TouchableOpacity
+                      key={s}
+                      style={[styles.editChip, editForm.sex === s && { borderColor: COLORS.purple, backgroundColor: 'rgba(157,0,255,0.2)' }]}
+                      onPress={() => { safeSelection(); setEditForm({ ...editForm, sex: s }); }}
+                    >
+                      <Text style={{ color: COLORS.white, fontWeight: '900' }}>{s === 'M' ? 'XY' : 'XX'}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
+                <Text style={styles.editLbl}>PREVISIÓN</Text>
+                <View style={{ flexDirection: 'row', flexWrap: 'wrap', gap: 8, marginBottom: 12 }}>
+                  {INSURANCE_OPTIONS.map((opt) => (
+                    <TouchableOpacity
+                      key={opt}
+                      style={[styles.editChip, editForm.insurance === opt && { borderColor: COLORS.neon, backgroundColor: 'rgba(0,255,159,0.12)' }]}
+                      onPress={() => { safeSelection(); setEditForm({ ...editForm, insurance: opt }); }}
+                    >
+                      <Text style={{ color: editForm.insurance === opt ? COLORS.neon : COLORS.muted, fontSize: 11, fontWeight: '800' }}>{opt}</Text>
+                    </TouchableOpacity>
+                  ))}
+                </View>
+
+                <Text style={styles.editLbl}>COMUNA</Text>
+                <TextInput style={styles.editInput} value={editForm.commune} onChangeText={(v) => setEditForm({ ...editForm, commune: v })} placeholderTextColor={COLORS.dim} />
+
+                <Text style={styles.editLbl}>TELÉFONO</Text>
+                <TextInput style={styles.editInput} value={editForm.phone} onChangeText={(v) => setEditForm({ ...editForm, phone: v })} placeholderTextColor={COLORS.dim} />
+
+                <Text style={styles.editLbl}>NOTAS</Text>
+                <TextInput style={[styles.editInput, { minHeight: 70, textAlignVertical: 'top' }]} multiline value={editForm.notes} onChangeText={(v) => setEditForm({ ...editForm, notes: v })} placeholderTextColor={COLORS.dim} />
+
+                <TouchableOpacity style={styles.saveEditBtn} onPress={handleSaveEdit} disabled={savingEdit}>
+                  <Text style={styles.saveEditTxt}>{savingEdit ? 'GUARDANDO...' : 'GUARDAR CAMBIOS'}</Text>
+                </TouchableOpacity>
+              </ScrollView>
             </View>
           </View>
         </Modal>
@@ -542,4 +1001,19 @@ const styles = StyleSheet.create({
   portionRow: { flexDirection: 'row', justifyContent: 'space-between', paddingVertical: 10, borderBottomWidth: 1, borderBottomColor: 'rgba(255,255,255,0.05)' },
   portionName: { color: COLORS.bone, fontSize: 11, fontWeight: '800' },
   portionVal: { color: COLORS.neon, fontSize: 13, fontWeight: '900' },
+  headerMiniBtn: {
+    width: 38,
+    height: 38,
+    borderRadius: 19,
+    borderWidth: 1.5,
+    borderColor: COLORS.sky,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  editLbl: { color: COLORS.bone, fontSize: 10, fontWeight: '900', letterSpacing: 1, marginBottom: 6, marginTop: 4 },
+  editInput: { backgroundColor: '#000', borderWidth: 1, borderColor: COLORS.dim, borderRadius: RADIUS.sm, color: COLORS.white, paddingHorizontal: 12, paddingVertical: 10, fontSize: 13, marginBottom: 10 },
+  editChip: { borderWidth: 1, borderColor: COLORS.dim, borderRadius: RADIUS.sm, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: '#000' },
+  saveEditBtn: { backgroundColor: COLORS.sky, borderRadius: RADIUS.sm, paddingVertical: 14, alignItems: 'center', marginTop: 10, marginBottom: 20 },
+  saveEditTxt: { color: '#000', fontWeight: '900', fontSize: 13, letterSpacing: 1 },
 });

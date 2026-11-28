@@ -1,3 +1,5 @@
+import { Platform } from 'react-native';
+
 export const COLORS = {
   // Backgrounds - Deep Space Horror / Professional Dark
   bg:     '#050505',
@@ -43,8 +45,8 @@ export const COLORS = {
 export const FONTS = {
   regular: 'System',
   bold:    'System',
-  horror:  'Creepster_400Regular', // Horror font restored
-  space:   'SpaceMono_400Regular',
+  horror:  'Creepster_400Regular',
+  space:   Platform.select({ ios: 'Courier', android: 'monospace', default: 'monospace' }) as string,
 };
 
 export const SPACING = {

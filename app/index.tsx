@@ -1,96 +1,89 @@
-import { View, Text, TouchableOpacity, StyleSheet, Animated, Platform, Image, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, Animated, Image, ScrollView } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import React, { useEffect, useRef, useState, useCallback } from 'react';
-
-import { COLORS, SHADOWS, FONTS, RADIUS, SPACING } from '../constants/theme';
-import { LinearGradient } from 'expo-linear-gradient';
-
 import { Ionicons } from '@expo/vector-icons';
-import * as Haptics from 'expo-haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
+import { COLORS, SHADOWS, FONTS, RADIUS, SPACING } from '../constants/theme';
 import TerminalBackground from '../components/TerminalBackground';
 import CyberButton from '../components/CyberButton';
 import { useAuthStore } from '../store/authStore';
+import { safeImpact, safeNotification, HapticStyle, HapticType } from '../lib/haptics';
+
+const SEQUENCE = [
+  '> INICIANDO KERNEL PUNK...',
+  '> DESPERTANDO A LA BESTIA...',
+  '> CARGANDO ACORDES METABÓLICOS...',
+  '> VERIFICANDO FIRMA DE ENCRIPTACIÓN MISFITS...',
+  '[ OK ] ACCESO FIEND CLUB AUTORIZADO',
+];
 
 export default function Index() {
   const insets = useSafeAreaInsets();
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const slideAnim = useRef(new Animated.Value(30)).current;
   const scannerAnim = useRef(new Animated.Value(0)).current;
+  const glitchX = useRef(new Animated.Value(0)).current;
+  const glitchOpacity = useRef(new Animated.Value(1)).current;
+  const scrollViewRef = useRef<ScrollView>(null);
 
-  // Boot Sequence State
   const [bootLines, setBootLines] = useState<string[]>([]);
   const [bootComplete, setBootComplete] = useState(false);
 
-  const SEQUENCE = [
-    '> INICIANDO KERNEL PUNK...',
-    '> DESPERTANDO A LA BESTIA...',
-    '> CARGANDO ACORDES METABÓLICOS...',
-    '> VERIFICANDO FIRMA DE ENCRIPTACIÓN MISFITS...',
-    '[ OK ] ACCESO FIEND CLUB AUTORIZADO'
-  ];
-
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const hasHydrated = useAuthStore((state) => state._hasHydrated);
 
   useEffect(() => {
     let index = 0;
     const interval = setInterval(() => {
       if (index < SEQUENCE.length) {
-        setBootLines(prev => [...prev, SEQUENCE[index]]);
-        Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+        const line = SEQUENCE[index];
+        setBootLines((prev) => [...prev, line]);
+        safeImpact(HapticStyle.Light);
         index++;
       } else {
         clearInterval(interval);
         setBootComplete(true);
-        Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
+        safeNotification(HapticType.Success);
       }
-    }, 400);
+    }, 350);
     return () => clearInterval(interval);
   }, []);
 
-  const glitchX = useRef(new Animated.Value(0)).current;
-  const glitchOpacity = useRef(new Animated.Value(1)).current;
+  useEffect(() => {
+    scrollViewRef.current?.scrollToEnd({ animated: true });
+  }, [bootLines]);
 
   useFocusEffect(
     useCallback(() => {
       const xLoop = Animated.loop(
         Animated.sequence([
-          Animated.timing(glitchX, { toValue: 4, duration: 50, useNativeDriver: false }),
-          Animated.timing(glitchX, { toValue: -4, duration: 50, useNativeDriver: false }),
-          Animated.timing(glitchX, { toValue: 0, duration: 50, useNativeDriver: false }),
-          Animated.delay(2000)
+          Animated.timing(glitchX, { toValue: 4, duration: 50, useNativeDriver: true }),
+          Animated.timing(glitchX, { toValue: -4, duration: 50, useNativeDriver: true }),
+          Animated.timing(glitchX, { toValue: 0, duration: 50, useNativeDriver: true }),
+          Animated.delay(2000),
         ])
       );
 
       const opLoop = Animated.loop(
         Animated.sequence([
-          Animated.timing(glitchOpacity, { toValue: 0.4, duration: 50, useNativeDriver: false }),
-          Animated.timing(glitchOpacity, { toValue: 1, duration: 50, useNativeDriver: false }),
-          Animated.delay(2000)
+          Animated.timing(glitchOpacity, { toValue: 0.4, duration: 50, useNativeDriver: true }),
+          Animated.timing(glitchOpacity, { toValue: 1, duration: 50, useNativeDriver: true }),
+          Animated.delay(2000),
         ])
       );
 
       const scanLoop = Animated.loop(
         Animated.sequence([
-          Animated.timing(scannerAnim, { toValue: 1, duration: 1500, useNativeDriver: false }),
-          Animated.timing(scannerAnim, { toValue: 0, duration: 1500, useNativeDriver: false })
+          Animated.timing(scannerAnim, { toValue: 1, duration: 1500, useNativeDriver: true }),
+          Animated.timing(scannerAnim, { toValue: 0, duration: 1500, useNativeDriver: true }),
         ])
       );
 
       const introAnim = Animated.parallel([
-        Animated.timing(fadeAnim, {
-          toValue: 1,
-          duration: 1200,
-          useNativeDriver: false
-        }),
-        Animated.timing(slideAnim, {
-          toValue: 0,
-          duration: 1200,
-          useNativeDriver: false
-        })
+        Animated.timing(fadeAnim, { toValue: 1, duration: 900, useNativeDriver: true }),
+        Animated.timing(slideAnim, { toValue: 0, duration: 900, useNativeDriver: true }),
       ]);
       introAnim.start();
-
       xLoop.start();
       opLoop.start();
       scanLoop.start();
@@ -110,9 +103,8 @@ export default function Index() {
 
   const laserTranslateY = scannerAnim.interpolate({
     inputRange: [0, 1],
-    outputRange: [-60, 60]
+    outputRange: [-60, 60],
   });
-
 
   return (
     <TerminalBackground>
@@ -132,23 +124,19 @@ export default function Index() {
           <Text style={styles.subtitle}>SYNDROME OS // CORE v9</Text>
         </Animated.View>
 
-        {/* Console Boot Output */}
         <View style={styles.consoleContainer}>
-          <ScrollView 
-            showsVerticalScrollIndicator={false}
-            ref={(ref: any) => ref?.scrollToEnd({ animated: true })}
-          >
+          <ScrollView ref={scrollViewRef} showsVerticalScrollIndicator={false}>
             {bootLines.map((line, i) => (
-              <Text key={i} style={{ 
-                color: line.includes('[ OK ]') ? COLORS.neon : line.includes('FIEND') ? COLORS.crimson : COLORS.dim, 
-                fontFamily: FONTS.space, 
-                fontSize: 11, 
-                marginBottom: 6, 
-                letterSpacing: 1,
-                textShadowColor: line.includes('[ OK ]') ? COLORS.neon : 'transparent',
-                textShadowOffset: { width: 0, height: 0 },
-                textShadowRadius: line.includes('[ OK ]') ? 5 : 0
-              }}>
+              <Text
+                key={i}
+                style={{
+                  color: line.includes('[ OK ]') ? COLORS.neon : line.includes('FIEND') ? COLORS.crimson : COLORS.dim,
+                  fontFamily: FONTS.space,
+                  fontSize: 11,
+                  marginBottom: 6,
+                  letterSpacing: 1,
+                }}
+              >
                 {line}
               </Text>
             ))}
@@ -156,30 +144,28 @@ export default function Index() {
         </View>
 
         <Animated.View style={[styles.buttonContainer, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
-          {bootComplete && (
+          {bootComplete && hasHydrated && (
             <>
               {isAuthenticated ? (
                 <CyberButton
                   title="ENTRAR AL SISTEMA"
                   onPress={async () => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-                    await new Promise(r => setTimeout(r, 150));
+                    await safeImpact(HapticStyle.Heavy);
                     router.replace('/(app)/calculator');
                   }}
                   color={COLORS.neon}
-                  icon={<Ionicons name="enter" size={24} color={COLORS.bg} />}
+                  icon={<Ionicons name="enter" size={24} color={COLORS.neon} />}
                   style={{ width: '100%' }}
                 />
               ) : (
                 <CyberButton
                   title="INICIAR SESIÓN"
                   onPress={async () => {
-                    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Medium);
-                    await new Promise(r => setTimeout(r, 150));
+                    await safeImpact(HapticStyle.Medium);
                     router.push('/login');
                   }}
                   color={COLORS.crimson}
-                  icon={<Ionicons name="key" size={24} color={COLORS.bg} />}
+                  icon={<Ionicons name="key" size={24} color={COLORS.crimson} />}
                   style={{ width: '100%' }}
                 />
               )}
@@ -189,7 +175,12 @@ export default function Index() {
 
         <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 24) }]}>
           <Text style={styles.copyright}>© 2026 CREADO POR CAMILA OLIVARES ARCE</Text>
-          <Text style={styles.systemStatus}>ESTATUS: <Text style={{ color: COLORS.neon, fontFamily: FONTS.horror, fontSize: 13 }}>{bootComplete ? 'CARNE FRESCA DETECTADA 💀 // v9.0' : 'INICIANDO...'}</Text></Text>
+          <Text style={styles.systemStatus}>
+            ESTATUS:{' '}
+            <Text style={{ color: COLORS.neon, fontFamily: FONTS.horror, fontSize: 13 }}>
+              {bootComplete ? 'CARNE FRESCA DETECTADA 💀 // v9.0' : 'INICIANDO...'}
+            </Text>
+          </Text>
         </View>
       </View>
     </TerminalBackground>
@@ -197,9 +188,8 @@ export default function Index() {
 }
 
 const styles = StyleSheet.create({
-  container: { flex: 1, backgroundColor: COLORS.bg },
   content: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: SPACING.xl },
-  header: { alignItems: 'center', marginBottom: SPACING.xxl * 1.5 },
+  header: { alignItems: 'center', marginBottom: SPACING.xl },
   iconContainer: {
     padding: SPACING.sm,
     borderRadius: RADIUS.lg,
@@ -215,11 +205,6 @@ const styles = StyleSheet.create({
     borderRadius: RADIUS.md,
     resizeMode: 'cover',
   },
-  iconShadow: {
-    textShadowColor: COLORS.primary,
-    textShadowOffset: { width: 0, height: 0 },
-    textShadowRadius: 20,
-  },
   scanLaser: {
     position: 'absolute',
     top: '50%',
@@ -227,21 +212,17 @@ const styles = StyleSheet.create({
     right: 0,
     height: 3,
     backgroundColor: COLORS.neon,
-    shadowColor: COLORS.neon,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 1,
-    shadowRadius: 10,
     elevation: 5,
   },
   title: {
     fontFamily: FONTS.space,
-    fontSize: 26,
+    fontSize: 24,
     color: COLORS.white,
     textAlign: 'center',
     letterSpacing: 2,
     textShadowColor: COLORS.primary,
     textShadowOffset: { width: 0, height: 0 },
-    textShadowRadius: 15,
+    textShadowRadius: 12,
   },
   divider: {
     width: 60,
@@ -262,7 +243,8 @@ const styles = StyleSheet.create({
   footer: {
     position: 'absolute',
     bottom: 0,
-    left: 0, right: 0,
+    left: 0,
+    right: 0,
     paddingBottom: 24,
     alignItems: 'center',
     gap: 6,
@@ -284,7 +266,7 @@ const styles = StyleSheet.create({
   consoleContainer: {
     height: 140,
     width: '100%',
-    marginBottom: 30,
+    marginBottom: 24,
     paddingHorizontal: 15,
     paddingVertical: 10,
     backgroundColor: 'rgba(0, 0, 0, 0.6)',

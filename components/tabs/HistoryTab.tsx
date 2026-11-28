@@ -14,26 +14,24 @@ interface Props {
   setSearchHistory: (s: string) => void;
   fetchGlobalHistory: () => void;
   handleExportData: () => void;
-  setForm: (f: any) => void;
+  onSelectRecord: (rec: ClinicalRecord) => void;
 }
 
-export default function HistoryTab({ session, patientId, globalHistory, guestRecords, searchHistory, setSearchHistory, fetchGlobalHistory, handleExportData, setForm }: Props) {
-  const records = session ? globalHistory : guestRecords;
+export default function HistoryTab({ session, patientId, globalHistory, guestRecords, searchHistory, setSearchHistory, fetchGlobalHistory, handleExportData, onSelectRecord }: Props) {
+  const records = globalHistory.length > 0 || session ? globalHistory : guestRecords;
 
   return (
     <View style={styles.section}>
       <View style={{flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20}}>
         <SectionHeader title={session ? "PACIENTES GUARDADOS" : "HISTORIAL LOCAL (INVITADO)"} icon="server" color={COLORS.gold} />
-        {session && (
-          <View style={{flexDirection: 'row', gap: 10}}>
-            <TouchableOpacity style={styles.iconBtn} onPress={fetchGlobalHistory}>
-              <Ionicons name="refresh" size={20} color={COLORS.bone} />
-            </TouchableOpacity>
-            <TouchableOpacity style={styles.iconBtn} onPress={handleExportData}>
-              <Ionicons name="download" size={20} color={COLORS.sky} />
-            </TouchableOpacity>
-          </View>
-        )}
+        <View style={{flexDirection: 'row', gap: 10}}>
+          <TouchableOpacity style={styles.iconBtn} onPress={fetchGlobalHistory}>
+            <Ionicons name="refresh" size={20} color={COLORS.bone} />
+          </TouchableOpacity>
+          <TouchableOpacity style={styles.iconBtn} onPress={handleExportData}>
+            <Ionicons name="download" size={20} color={COLORS.sky} />
+          </TouchableOpacity>
+        </View>
       </View>
 
       {session && (
@@ -59,18 +57,18 @@ export default function HistoryTab({ session, patientId, globalHistory, guestRec
           <TouchableOpacity 
             key={rec.id} 
             style={styles.historyCard}
-            onPress={() => setForm(rec)}
+            onPress={() => onSelectRecord(rec)}
           >
             <View style={styles.historyHead}>
               <View>
-                <Text style={styles.historyName}>{rec.patients?.full_name || 'Paciente Invitado'}</Text>
-                <Text style={styles.historyDate}>{new Date(rec.record_date).toLocaleDateString()}</Text>
+                <Text style={styles.historyName}>{rec.patients?.full_name || 'Paciente Local'}</Text>
+                <Text style={styles.historyDate}>{rec.record_date ? new Date(rec.record_date).toLocaleDateString('es-CL') : '--'}</Text>
               </View>
               <Ionicons name="chevron-forward" size={20} color={COLORS.gold} />
             </View>
             <View style={styles.historyGrid}>
               <HStat label="PESO" val={`${rec.weight_kg || '--'} KG`} color={COLORS.bone} />
-              <HStat label="IMC" val={rec.bmi || '--'} color={COLORS.sky} />
+              <HStat label="IMC" val={rec.bmi ? String(rec.bmi) : '--'} color={COLORS.sky} />
               <HStat label="% GRASA" val={`${rec.fat_percent || '--'}%`} color={COLORS.pink} />
               <HStat label="TDEE" val={`${rec.tdee_kcal || '--'}`} color={COLORS.orange} />
             </View>

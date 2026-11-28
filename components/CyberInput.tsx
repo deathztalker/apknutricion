@@ -1,7 +1,7 @@
 import React, { useState, useRef, useEffect } from 'react';
 import { View, TextInput, Text, Animated, StyleSheet, Easing } from 'react-native';
 import { COLORS, FONTS } from '../constants/theme';
-import * as Haptics from 'expo-haptics';
+import { safeImpact, HapticStyle } from '../lib/haptics';
 
 interface CyberInputProps {
   label: string;
@@ -73,7 +73,7 @@ export default function CyberInput({
         onChangeText={onChangeText}
         onFocus={() => {
           setIsFocused(true);
-          Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Light);
+          safeImpact(HapticStyle.Light);
         }}
         onBlur={() => setIsFocused(false)}
         placeholder={isFocused ? placeholder : ''}

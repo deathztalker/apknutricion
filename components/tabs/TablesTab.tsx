@@ -34,20 +34,20 @@ export default function TablesTab() {
             <TableRow label="Obesidad Mórbida" value="≥ 40.0" color={COLORS.purple} />
           </View>
           <View style={styles.tableCard}>
-            <Text style={styles.tableTitle}>IMC ADULTO MAYOR (MINSAL 2026)</Text>
-            <TableRow label="Bajo Peso / Enflaquecido" value="< 23.0" color={COLORS.sky} />
-            <TableRow label="Normal" value="23.0 - 27.9" color={COLORS.neon} />
-            <TableRow label="Sobrepeso" value="28.0 - 31.9" color={COLORS.gold} />
-            <TableRow label="Obesidad" value="≥ 32.0" color={COLORS.red} />
+            <Text style={styles.tableTitle}>IMC ADULTO MAYOR (EMPAM MINSAL 65+)</Text>
+            <TableRow label="Enflaquecido / Bajo Peso" value="< 23.0" color={COLORS.sky} />
+            <TableRow label="Normal (EMPAM)" value="23.0 - 27.9" color={COLORS.neon} />
+            <TableRow label="Sobrepeso (EMPAM)" value="28.0 - 31.9" color={COLORS.gold} />
+            <TableRow label="Obesidad (EMPAM)" value="≥ 32.0" color={COLORS.red} />
           </View>
           <View style={styles.tableCard}>
-            <Text style={styles.tableTitle}>RIESGO CARDIOVASCULAR (MINSAL 2026)</Text>
+            <Text style={styles.tableTitle}>RIESGO CARDIOVASCULAR (MINSAL CHILE / PSCV)</Text>
             <TableRow label="Mujeres < 80 cm" value="Normal" color={COLORS.neon} />
             <TableRow label="Mujeres 80 - 87 cm" value="Riesgo Aumentado" color={COLORS.gold} />
             <TableRow label="Mujeres ≥ 88 cm" value="Riesgo Alto" color={COLORS.red} />
             <View style={{height: 10}} />
-            <TableRow label="Hombres < 94 cm" value="Normal" color={COLORS.neon} />
-            <TableRow label="Hombres 94 - 101 cm" value="Riesgo Aumentado" color={COLORS.gold} />
+            <TableRow label="Hombres < 90 cm" value="Normal" color={COLORS.neon} />
+            <TableRow label="Hombres 90 - 101 cm" value="Riesgo Aumentado (MINSAL)" color={COLORS.gold} />
             <TableRow label="Hombres ≥ 102 cm" value="Riesgo Alto" color={COLORS.red} />
           </View>
         </ScrollView>
@@ -83,22 +83,26 @@ export default function TablesTab() {
             <Text style={styles.tableTitle}>ECUACIONES MATEMÁTICAS DEL NÚCLEO</Text>
             <View style={{ gap: 20, marginTop: 10 }}>
               <View>
-                <Text style={{ color: COLORS.purple, fontWeight: 'bold', fontSize: 13, marginBottom: 5 }}>TFG (COCKCROFT-GAULT)</Text>
-                <Text style={{ color: COLORS.bone, fontSize: 11, lineHeight: 16 }}>[(140 - Edad) × Peso Kg] / [72 × Creatinina Sérica]</Text>
-                <Text style={{ color: COLORS.dim, fontSize: 10, marginTop: 4 }}>* En mujeres biológicas el resultado final se multiplica por 0.85</Text>
+                <Text style={{ color: COLORS.purple, fontWeight: 'bold', fontSize: 13, marginBottom: 5 }}>TFG CKD-EPI 2021 (ESTÁNDAR MINSAL / KDIGO 2024)</Text>
+                <Text style={{ color: COLORS.bone, fontSize: 11, lineHeight: 16 }}>142 × min(Cr/κ, 1)^α × max(Cr/κ, 1)^(-1.200) × 0.9938^Edad × (1.012 ♀)</Text>
+                <Text style={{ color: COLORS.dim, fontSize: 10, marginTop: 4 }}>* κ=0.7 ♀ / 0.9 ♂ · α=-0.241 ♀ / -0.302 ♂ (mL/min/1.73m²). Cockcroft-Gault se usa para ajuste farmacológico.</Text>
               </View>
               <View>
                 <Text style={{ color: COLORS.pink, fontWeight: 'bold', fontSize: 13, marginBottom: 5 }}>TASA METABÓLICA BASAL (MIFFLIN-ST JEOR)</Text>
                 <Text style={{ color: COLORS.bone, fontSize: 11, lineHeight: 16 }}>(10 × Peso Kg) + (6.25 × Talla cm) - (5 × Edad) + Constante(S)</Text>
-                <Text style={{ color: COLORS.dim, fontSize: 10, marginTop: 4 }}>* Hombres S = +5 | Mujeres S = -161</Text>
+                <Text style={{ color: COLORS.dim, fontSize: 10, marginTop: 4 }}>* Hombres S = +5 | Mujeres S = -161 | Peso Ajustado = PI + 0.25 × (Actual - PI)</Text>
               </View>
               <View>
                 <Text style={{ color: COLORS.sky, fontWeight: 'bold', fontSize: 13, marginBottom: 5 }}>TALLA ESTIMADA POR RODILLA (CHUMLEA)</Text>
                 <Text style={{ color: COLORS.bone, fontSize: 11, lineHeight: 16 }}>Hombres: [64.19 - (0.04 × Edad)] + (2.02 × Altura Rodilla){'\n'}Mujeres: [84.88 - (0.24 × Edad)] + (1.83 × Altura Rodilla)</Text>
               </View>
               <View>
+                <Text style={{ color: COLORS.gold, fontWeight: 'bold', fontSize: 13, marginBottom: 5 }}>HOMA-IR &amp; SARCOPENIA (EWGSOP2)</Text>
+                <Text style={{ color: COLORS.bone, fontSize: 11, lineHeight: 16 }}>HOMA-IR = (Glucosa mg/dL × Insulina µUI/mL) / 405 (≥ 2.5 Resistencia){'\n'}Fuerza de Agarre EWGSOP2: Hombres &lt; 27 kg | Mujeres &lt; 16 kg</Text>
+              </View>
+              <View>
                 <Text style={{ color: COLORS.poison, fontWeight: 'bold', fontSize: 13, marginBottom: 5 }}>SOMATOTIPO (HEATH-CARTER)</Text>
-                <Text style={{ color: COLORS.bone, fontSize: 11, lineHeight: 16 }}>Endomorfia: Basada en Sumatoria de Pliegues (Tri+Sub+Sup) corregida por talla.{'\n'}Mesomorfia: Basada en diámetros óseos y perímetros musculares corregidos.{'\n'}Ectomorfia: Basada en el HWR (Height-Weight Ratio).</Text>
+                <Text style={{ color: COLORS.bone, fontSize: 11, lineHeight: 16 }}>Endomorfia: Sumatoria de Pliegues (Tri+Sub+Sup) corregida por talla.{'\n'}Mesomorfia: Diámetros óseos y perímetros corregidos (brazo/pantorrilla).{'\n'}Ectomorfia: Basada en el HWR (Talla / Peso^(1/3)).</Text>
               </View>
             </View>
           </View>

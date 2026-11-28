@@ -1,10 +1,7 @@
 import React, { Component, ErrorInfo, ReactNode } from 'react';
-import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
-import { COLORS, FONTS, SPACING, RADIUS } from '../constants/theme';
-import { Ionicons } from '@expo/vector-icons';
+import { View, Text, StyleSheet, TouchableOpacity, ScrollView } from 'react-native';
 import { router } from 'expo-router';
-import * as Haptics from 'expo-haptics';
-import TerminalBackground from './TerminalBackground';
+import { COLORS, SPACING, RADIUS } from '../constants/theme';
 
 interface Props {
   children: ReactNode;
@@ -13,16 +10,22 @@ interface Props {
 interface State {
   hasError: boolean;
   errorMsg: string;
+  errorStack: string;
 }
 
 export default class ErrorBoundary extends Component<Props, State> {
   public state: State = {
     hasError: false,
-    errorMsg: ''
+    errorMsg: '',
+    errorStack: '',
   };
 
   public static getDerivedStateFromError(error: Error): State {
-    return { hasError: true, errorMsg: error.message };
+    return {
+      hasError: true,
+      errorMsg: error?.message || 'UNKNOWN_FATAL_ERROR',
+      errorStack: error?.stack || '',
+    };
   }
 
   public componentDidCatch(error: Error, errorInfo: ErrorInfo) {
@@ -30,40 +33,41 @@ export default class ErrorBoundary extends Component<Props, State> {
   }
 
   private handleReset = () => {
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-    this.setState({ hasError: false, errorMsg: '' });
-    router.replace('/');
+    this.setState({ hasError: false, errorMsg: '', errorStack: '' });
+    try {
+      router.replace('/');
+    } catch {
+      // Fallback already clears error state
+    }
   };
 
   public render() {
     if (this.state.hasError) {
       return (
-        <TerminalBackground>
-          <View style={styles.container}>
-            <View style={styles.alertBox}>
-              <Ionicons name="warning" size={48} color={COLORS.crimson} />
-              <Text style={styles.title}>SISTEMA COMPROMETIDO</Text>
-              <Text style={styles.subtitle}>
-                KERNEL PANIC - SE HA DETECTADO UNA ANOMALÍA GRAVE EN EL NÚCLEO.
-              </Text>
-              
-              <View style={styles.codeBlock}>
-                <Text style={styles.codeText} numberOfLines={4}>
-                  ERR_TRACE: {this.state.errorMsg || 'UNKNOWN_FATAL_ERROR'}
-                </Text>
-              </View>
+        <View style={styles.container}>
+          <View style={styles.alertBox}>
+            <Text style={styles.badge}>!</Text>
+            <Text style={styles.title}>SISTEMA COMPROMETIDO</Text>
+            <Text style={styles.subtitle}>
+              KERNEL PANIC — SE HA DETECTADO UNA ANOMALÍA EN EL NÚCLEO.
+            </Text>
 
-              <TouchableOpacity 
-                style={styles.rebootBtn}
-                onPress={this.handleReset}
-                activeOpacity={0.7}
-              >
-                <Ionicons name="power" size={20} color={COLORS.bg} />
-                <Text style={styles.rebootTxt}>REINICIAR SUBSISTEMA</Text>
-              </TouchableOpacity>
-            </View>
+            <ScrollView style={styles.codeBlock} contentContainerStyle={{ paddingBottom: 8 }}>
+              <Text style={styles.codeText}>
+                ERR_TRACE: {this.state.errorMsg}
+                {this.state.errorStack ? `\n\n${this.state.errorStack.slice(0, 600)}` : ''}
+              </Text>
+            </ScrollView>
+
+            <TouchableOpacity
+              style={styles.rebootBtn}
+              onPress={this.handleReset}
+              activeOpacity={0.75}
+            >
+              <Text style={styles.rebootTxt}>REINICIAR SUBSISTEMA</Text>
+            </TouchableOpacity>
           </View>
-        </TerminalBackground>
+        </View>
       );
     }
 
@@ -74,41 +78,48 @@ export default class ErrorBoundary extends Component<Props, State> {
 const styles = StyleSheet.create({
   container: {
     flex: 1,
+    backgroundColor: COLORS.bg,
     justifyContent: 'center',
     alignItems: 'center',
     padding: SPACING.lg,
   },
   alertBox: {
-    backgroundColor: 'rgba(5, 0, 0, 0.85)',
+    backgroundColor: '#0A0A0E',
     borderWidth: 2,
     borderColor: COLORS.crimson,
     borderRadius: RADIUS.md,
     padding: SPACING.xl,
     alignItems: 'center',
     width: '100%',
-    maxWidth: 400,
-    shadowColor: COLORS.crimson,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.8,
-    shadowRadius: 20,
-    elevation: 10,
+    maxWidth: 420,
+  },
+  badge: {
+    width: 48,
+    height: 48,
+    borderRadius: 24,
+    borderWidth: 2,
+    borderColor: COLORS.crimson,
+    color: COLORS.crimson,
+    fontSize: 28,
+    fontWeight: '900',
+    textAlign: 'center',
+    lineHeight: 44,
   },
   title: {
-    fontFamily: FONTS.horror,
-    fontSize: 24,
+    fontSize: 22,
+    fontWeight: '900',
     color: COLORS.crimson,
     marginTop: SPACING.md,
     letterSpacing: 2,
     textAlign: 'center',
   },
   subtitle: {
-    fontFamily: FONTS.space,
     fontSize: 12,
     color: COLORS.white,
     textAlign: 'center',
     marginTop: SPACING.sm,
     marginBottom: SPACING.lg,
-    opacity: 0.8,
+    opacity: 0.85,
     lineHeight: 18,
   },
   codeBlock: {
@@ -117,6 +128,7 @@ const styles = StyleSheet.create({
     borderLeftColor: COLORS.crimson,
     padding: SPACING.md,
     width: '100%',
+    maxHeight: 180,
     marginBottom: SPACING.xl,
   },
   codeText: {
@@ -126,18 +138,14 @@ const styles = StyleSheet.create({
   },
   rebootBtn: {
     backgroundColor: COLORS.crimson,
-    flexDirection: 'row',
-    alignItems: 'center',
-    paddingVertical: 12,
+    paddingVertical: 14,
     paddingHorizontal: 24,
     borderRadius: RADIUS.sm,
-    gap: 8,
   },
   rebootTxt: {
-    fontFamily: FONTS.space,
     color: COLORS.bg,
-    fontWeight: '700',
+    fontWeight: '900',
     fontSize: 13,
     letterSpacing: 1,
-  }
+  },
 });

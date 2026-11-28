@@ -1,6 +1,14 @@
 // lib/ai.ts — Motor IA Clínica v2: Groq Llama 3.1 (100% Gratuito sin Tarjeta)
 import { ClinicalRecord, Patient, AIAnalysis, ClinicalAlert, CalculationResult } from '@/types';
-import { useSettingsStore } from '../store/settingsStore';
+import { useSettingsStore, DEFAULT_GROQ_MODEL } from '../store/settingsStore';
+import { computeAgeFromBirthDate } from './supabase';
+
+export const DEFAULT_GROQ_MODELS: { id: string; name: string }[] = [
+  { id: 'llama-3.3-70b-versatile', name: 'Llama 3.3 70B Versatile (Recomendado)' },
+  { id: 'llama-3.1-8b-instant', name: 'Llama 3.1 8B Instant (Rápido)' },
+  { id: 'mixtral-8x7b-32768', name: 'Mixtral 8x7B' },
+  { id: 'gemma2-9b-it', name: 'Gemma 2 9B' },
+];
 
 const MAX_RETRIES = 2;
 const TIMEOUT_MS = 15_000;
@@ -65,7 +73,12 @@ export function generateRuleBasedAlerts(
   if (calc.cvRisk === 'Riesgo alto') {
     alerts.push({
       severity: 'danger', icon: '❤️', title: 'Riesgo Cardiovascular Elevado',
-      description: 'Cintura en rango crítico. Reducción de grasa visceral: AF ≥150 min/sem + restricción de Na.',
+      description: 'Cintura en rango crítico MINSAL. Reducción de grasa visceral: AF ≥150 min/sem + restricción de Na.',
+    });
+  } else if (calc.cvRisk?.startsWith('Riesgo aumentado')) {
+    alerts.push({
+      severity: 'warning', icon: '🧡', title: 'Obesidad Abdominal (MINSAL)',
+      description: 'Cintura en umbral preventivo MINSAL (≥90 cm ♂ / ≥80 cm ♀). Intervención preventiva cardiometabólica.',
     });
   }
   if (calc.ict != null && calc.ict >= 0.5) {
@@ -76,28 +89,30 @@ export function generateRuleBasedAlerts(
   }
 
   // ── Presión Arterial ────────────────────────────────────────────────────
-  if (record.systolic_bp != null) {
-    const sys = record.systolic_bp;
-    const dia = record.diastolic_bp ?? '?';
-    if (sys >= 180) {
+  if (record.systolic_bp != null || record.diastolic_bp != null) {
+    const sys = record.systolic_bp ?? 0;
+    const dia = record.diastolic_bp ?? 0;
+    const sysLbl = record.systolic_bp ?? '?';
+    const diaLbl = record.diastolic_bp ?? '?';
+    if (sys >= 180 || dia >= 110) {
       alerts.push({
         severity: 'danger', icon: '💉', title: 'HTA Grado III — Urgencia',
-        description: `PA ${sys}/${dia} mmHg. Derivación médica urgente. Protocolo de emergencia hipertensiva.`,
+        description: `PA ${sysLbl}/${diaLbl} mmHg. Derivación médica urgente. Protocolo de emergencia hipertensiva.`,
       });
-    } else if (sys >= 160) {
+    } else if (sys >= 160 || dia >= 100) {
       alerts.push({
         severity: 'danger', icon: '💉', title: 'HTA Grado II',
-        description: `PA ${sys}/${dia} mmHg. Restricción severa de Na (<1.5 g/día). Coordinación médica.`,
+        description: `PA ${sysLbl}/${diaLbl} mmHg. Restricción severa de Na (<1.5 g/día). Coordinación médica.`,
       });
-    } else if (sys >= 140) {
+    } else if (sys >= 140 || dia >= 90) {
       alerts.push({
         severity: 'danger', icon: '💉', title: 'HTA Grado I',
-        description: `PA ${sys}/${dia} mmHg. Dieta DASH, restricción Na <2 g/día, actividad aeróbica.`,
+        description: `PA ${sysLbl}/${diaLbl} mmHg. Dieta DASH, restricción Na <2 g/día, actividad aeróbica.`,
       });
-    } else if (sys >= 130) {
+    } else if (sys >= 130 || dia >= 85) {
       alerts.push({
         severity: 'warning', icon: '💉', title: 'Presión Normal-Alta',
-        description: `PA ${sys}/${dia} mmHg. Intervención preventiva: patrón DASH y reducción de peso.`,
+        description: `PA ${sysLbl}/${diaLbl} mmHg. Intervención preventiva: patrón DASH y reducción de peso.`,
       });
     }
   }
@@ -178,6 +193,15 @@ export function generateRuleBasedAlerts(
       description: 'Restricción de azúcares simples, alcohol y CHO refinados. Omega-3 terapéutico.',
     });
   }
+  if (record.hdl != null) {
+    const hdlMin = sex === 'F' ? 50 : 40;
+    if (record.hdl < hdlMin) {
+      alerts.push({
+        severity: 'warning', icon: '🫀', title: `HDL Bajo (${record.hdl} mg/dL)`,
+        description: `HDL bajo meta (<${hdlMin} mg/dL). Potenciar AGMI (palta, oliva), omega-3 y ejercicio aeróbico.`,
+      });
+    }
+  }
 
   // ── Hemoglobina / Anemia ─────────────────────────────────────────────────
   if (record.hemoglobin != null) {
@@ -217,7 +241,46 @@ export function generateRuleBasedAlerts(
     alerts.push({
       severity: isSevere ? 'danger' : 'warning',
       icon: '🫘', title: `ERC ${calc.kdigoStage}`,
-      description: `TFG ${calc.gfr} ml/min. Ajuste proteico restrictivo (0.6–0.8 g/kg/día). Control de K, P, Na.`,
+      description: `TFG CKD-EPI ${calc.gfr} ml/min/1.73m². Ajuste proteico restrictivo (0.6–0.8 g/kg/día) prediálisis y control K, P, Na.`,
+    });
+  }
+
+  // ── Sarcopenia y Pérdida de Peso ─────────────────────────────────────────
+  if (calc.sarcopeniaRisk?.startsWith('Probable Sarcopenia')) {
+    alerts.push({
+      severity: 'warning', icon: '💪', title: 'Probable Sarcopenia (EWGSOP2)',
+      description: 'Fuerza de agarre bajo punto de corte (<27 kg ♂ / <16 kg ♀). Priorizar proteína ≥1.2–1.5 g/kg + ejercicio de fuerza.',
+    });
+  }
+  if (calc.weightLossPct != null && calc.weightLossPct >= 5) {
+    alerts.push({
+      severity: calc.weightLossPct >= 10 ? 'danger' : 'warning',
+      icon: '📉', title: `Pérdida Ponderal ${calc.weightLossPct >= 10 ? 'Severa' : 'Significativa'} (${calc.weightLossPct}%)`,
+      description: 'Riesgo nutricional aumentado. Evaluar soporte nutricional y cribado MNA/VGS.',
+    });
+  }
+
+  // ── Cribado Nutricional (MNA / VGS) ──────────────────────────────────────
+  if (record.mna_score != null && record.mna_score < 12) {
+    const isSevere = record.mna_score < 8;
+    alerts.push({
+      severity: isSevere ? 'danger' : 'warning',
+      icon: '🩺',
+      title: isSevere ? `Desnutrición Confirmada (MNA ${record.mna_score})` : `Riesgo de Desnutrición (MNA ${record.mna_score})`,
+      description: isSevere
+        ? 'Puntaje MNA <8. Soporte nutricional hiperproteico/hipercalórico prioritario.'
+        : 'Puntaje MNA 8–11.5. Reforzar densidad calórico-proteica y reevaluar en 15–30 días.',
+    });
+  }
+  if (record.vgs_status === 'B' || record.vgs_status === 'C') {
+    const isC = record.vgs_status === 'C';
+    alerts.push({
+      severity: isC ? 'danger' : 'warning',
+      icon: '📋',
+      title: isC ? 'VGS C — Desnutrición Severa' : 'VGS B — Desnutrición Moderada / Riesgo',
+      description: isC
+        ? 'Valoración Global Subjetiva categoría C. Intervención nutricional intensiva inmediata.'
+        : 'Valoración Global Subjetiva categoría B. Optimizar ingesta y monitorizar peso semanal.',
     });
   }
 
@@ -341,7 +404,7 @@ async function callGroqREST(
       const timeout = setTimeout(() => controller.abort(), TIMEOUT_MS);
 
       const apiKey = useSettingsStore.getState().groqApiKey;
-      const currentModel = useSettingsStore.getState().groqModel || 'llama-3.1-70b-versatile';
+      const currentModel = useSettingsStore.getState().groqModel || DEFAULT_GROQ_MODEL;
       
       const response = await fetch(url, {
         method: 'POST',
@@ -391,9 +454,7 @@ export async function analyzeWithGemini(
   record: Partial<ClinicalRecord>,
   calc: CalculationResult
 ): Promise<AIAnalysis> {
-  const age = patient.birth_date
-    ? Math.floor((Date.now() - new Date(patient.birth_date).getTime()) / (365.25 * 24 * 3600 * 1000))
-    : (patient.age ?? 0);
+  const age = computeAgeFromBirthDate(patient.birth_date) ?? patient.age ?? 0;
 
   const ruleAlerts = generateRuleBasedAlerts(record, calc, age, patient.sex ?? '');
   const apiKey = useSettingsStore.getState().groqApiKey;
@@ -621,19 +682,20 @@ const OFFLINE_TOPICS: OfflineTopic[] = [
 • Reducir grasas saturadas y alcohol`,
   },
   {
-    keywords: ['cockcroft', 'tfg', 'filtración glomerular', 'renal', 'creatinina', 'kdigo', 'erc'],
-    answer: `**TFG — Cockcroft-Gault**
-TFG = [(140 − edad) × peso(kg)] / (72 × creatinina sérica) × 0.85 ♀
+    keywords: ['cockcroft', 'ckd-epi', 'tfg', 'filtración glomerular', 'renal', 'creatinina', 'kdigo', 'erc'],
+    answer: `**TFG — CKD-EPI 2021 (Estándar MINSAL / KDIGO 2024)**
+Ecuación de referencia sin factor racial (mL/min/1.73 m²) basada en creatinina sérica, edad y sexo.
+Cockcroft-Gault (mL/min) se mantiene como referencia para ajuste de dosis farmacológicas.
 
 **Clasificación KDIGO:**
-• G1: ≥90 ml/min → Función normal
+• G1: ≥90 → Función normal o elevada
 • G2: 60–89 → Descenso leve
-• G3a: 45–59 → Moderado-leve
-• G3b: 30–44 → Moderado-grave
-• G4: 15–29 → Grave
-• G5: <15 → Falla renal (diálisis)
+• G3a: 45–59 → Descenso leve-moderado
+• G3b: 30–44 → Descenso moderado-grave
+• G4: 15–29 → Descenso grave
+• G5: <15 → Falla renal establecida
 
-**Nutrición ERC:** Proteína 0.6–0.8 g/kg | Restringir K, P, Na según estadio`,
+**Nutrición ERC (GES):** Proteína 0.6–0.8 g/kg prediálisis (1.1–1.2 en diálisis) | Control estricto de Na, K y P.`,
   },
   {
     keywords: ['chumlea', 'rodilla', 'altura de rodilla', 'talla estimada', 'postrado'],
@@ -645,11 +707,11 @@ Medir con el paciente en decúbito supino, rodilla flexionada a 90°.`,
   },
   {
     keywords: ['cintura', 'ict', 'índice cintura', 'grasa visceral', 'cardiovascular', 'riesgo cv'],
-    answer: `**Evaluación Adiposidad Abdominal**
+    answer: `**Evaluación Adiposidad Abdominal (MINSAL Chile / EMPAM)**
 
-**Circunferencia de Cintura (MINSAL):**
-♀: <80 cm Normal | 80–87 cm Aumentado | ≥88 cm Alto riesgo
-♂: <94 cm Normal | 94–101 cm Aumentado | ≥102 cm Alto riesgo
+**Circunferencia de Cintura:**
+♀: <80 cm Normal | 80–87 cm Riesgo aumentado | ≥88 cm Alto riesgo
+♂: <90 cm Normal | 90–101 cm Riesgo aumentado | ≥102 cm Alto riesgo
 
 **ICT (Índice Cintura/Talla):**
 • <0.5 → Bajo riesgo cardiometabólico
@@ -754,7 +816,7 @@ export async function generateGroqChat(
   apiKey?: string
 ): Promise<string> {
   const key = apiKey || useSettingsStore.getState().groqApiKey;
-  const selectedModel = model || useSettingsStore.getState().groqModel || 'llama-3.1-70b-versatile';
+  const selectedModel = model || useSettingsStore.getState().groqModel || DEFAULT_GROQ_MODEL;
   if (!key) throw new Error('No API Key provided');
 
   const payload = {

@@ -1,35 +1,60 @@
 import React from 'react';
 import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
-import { COLORS } from '../../constants/theme';
+import { COLORS, ACTIVITY_FACTORS } from '../../constants/theme';
 import CyberInput from '../ui/CyberInput';
 import { SectionHeader } from '../ui/LayoutComponents';
-import { Patient, RecordFormData } from '../../types';
+import { CalculationResult, Patient, RecordFormData } from '../../types';
+import { safeSelection } from '../../lib/haptics';
 
 interface Props {
   patient: Partial<Patient>;
   setPatient: (p: Partial<Patient>) => void;
   form: Partial<RecordFormData>;
   setForm: (f: Partial<RecordFormData>) => void;
+  results?: CalculationResult | null;
 }
 
-export default function ScannerTab({ patient, setPatient, form, setForm }: Props) {
+export default function ScannerTab({ patient, setPatient, form, setForm, results }: Props) {
   return (
     <View style={styles.section}>
       <SectionHeader title="IDENTIDAD Y BIOMETRÍA" icon="skull" color={COLORS.crimson} />
-      
+
       <View style={styles.identityCard}>
         <View style={styles.row}>
-          <CyberInput label="NOMBRE DEL SUJETO" value={patient.full_name} onChange={(v) => setPatient({...patient, full_name: v})} placeholder="Ej. Juan Pérez" />
+          <CyberInput
+            label="NOMBRE DEL SUJETO"
+            value={patient.full_name}
+            onChange={(v) => setPatient({ ...patient, full_name: v })}
+            placeholder="Ej. Juan Pérez"
+          />
         </View>
         <View style={styles.row}>
-          <CyberInput label="EDAD (AÑOS)" value={patient.age ? String(patient.age) : ''} onChange={(v) => setPatient({...patient, age: parseInt(v) || 0})} placeholder="0" />
+          <CyberInput
+            label="EDAD (AÑOS)"
+            value={patient.age ? String(patient.age) : ''}
+            onChange={(v) => setPatient({ ...patient, age: parseInt(v, 10) || 0 })}
+            placeholder="0"
+            keyboardType="numeric"
+          />
           <View style={styles.inputGroup}>
             <Text style={styles.inputLabel}>GENOTIPO</Text>
             <View style={styles.miniBtnRow}>
-              <TouchableOpacity style={[styles.miniBtn, patient.sex === 'M' && styles.activeMiniBtn]} onPress={() => setPatient({...patient, sex: 'M'})}>
+              <TouchableOpacity
+                style={[styles.miniBtn, patient.sex === 'M' && styles.activeMiniBtn]}
+                onPress={() => {
+                  safeSelection();
+                  setPatient({ ...patient, sex: 'M' });
+                }}
+              >
                 <Text style={[styles.miniBtnText, patient.sex === 'M' && styles.activeMiniBtnText]}>XY</Text>
               </TouchableOpacity>
-              <TouchableOpacity style={[styles.miniBtn, patient.sex === 'F' && styles.activeMiniBtn]} onPress={() => setPatient({...patient, sex: 'F'})}>
+              <TouchableOpacity
+                style={[styles.miniBtn, patient.sex === 'F' && styles.activeMiniBtn]}
+                onPress={() => {
+                  safeSelection();
+                  setPatient({ ...patient, sex: 'F' });
+                }}
+              >
                 <Text style={[styles.miniBtnText, patient.sex === 'F' && styles.activeMiniBtnText]}>XX</Text>
               </TouchableOpacity>
             </View>
@@ -38,26 +63,154 @@ export default function ScannerTab({ patient, setPatient, form, setForm }: Props
       </View>
 
       <View style={styles.row}>
-        <CyberInput label="PESO (KG)" value={form.weight_kg} onChange={(v) => setForm({...form, weight_kg: v})} placeholder="0.0" />
-        <CyberInput label="TALLA (CM)" value={form.height_cm} onChange={(v) => setForm({...form, height_cm: v})} placeholder="0" />
+        <CyberInput
+          label="PESO (KG)"
+          value={form.weight_kg}
+          onChange={(v) => setForm({ ...form, weight_kg: v })}
+          placeholder="0.0"
+          keyboardType="decimal-pad"
+        />
+        <CyberInput
+          label="TALLA (CM)"
+          value={form.height_cm}
+          onChange={(v) => setForm({ ...form, height_cm: v })}
+          placeholder="0"
+          keyboardType="decimal-pad"
+        />
       </View>
+
       <View style={styles.row}>
-        <CyberInput label="CINTURA (CM)" value={form.waist_cm} onChange={(v) => setForm({...form, waist_cm: v})} placeholder="0" />
-        <CyberInput label="ACT. FÍSICA" value={form.activity_factor} onChange={(v) => setForm({...form, activity_factor: v})} placeholder="1.2" />
+        <CyberInput
+          label="CINTURA (CM)"
+          value={form.waist_cm}
+          onChange={(v) => setForm({ ...form, waist_cm: v })}
+          placeholder="0"
+          keyboardType="decimal-pad"
+        />
+        <CyberInput
+          label="FACTOR ACT. FÍSICA"
+          value={form.activity_factor}
+          onChange={(v) => setForm({ ...form, activity_factor: v })}
+          placeholder="1.2"
+          keyboardType="decimal-pad"
+        />
+      </View>
+
+      <View style={styles.activityBox}>
+        <Text style={styles.inputLabel}>NIVEL DE ACTIVIDAD RÁPIDO</Text>
+        <View style={styles.chipRow}>
+          {ACTIVITY_FACTORS.map((item) => {
+            const active = form.activity_factor === item.value;
+            return (
+              <TouchableOpacity
+                key={item.value}
+                style={[styles.chip, active && styles.chipActive]}
+                onPress={() => {
+                  safeSelection();
+                  setForm({ ...form, activity_factor: item.value });
+                }}
+              >
+                <Text style={[styles.chipVal, active && { color: COLORS.neon }]}>×{item.value}</Text>
+                <Text style={styles.chipLbl}>{item.label.split(' ')[0]}</Text>
+              </TouchableOpacity>
+            );
+          })}
+        </View>
+      </View>
+
+      <View style={styles.bpCard}>
+        <View style={styles.bpHeader}>
+          <Text style={styles.inputLabel}>PRESIÓN ARTERIAL (MMHG)</Text>
+          {results?.bpStatus && results.bpStatus !== '—' && (
+            <Text style={[styles.bpBadge, { color: results.bpColor }]}>{results.bpStatus}</Text>
+          )}
+        </View>
+        <View style={styles.row}>
+          <CyberInput
+            label="SISTÓLICA (PAS)"
+            value={form.systolic_bp}
+            onChange={(v) => setForm({ ...form, systolic_bp: v })}
+            placeholder="120"
+            keyboardType="numeric"
+          />
+          <CyberInput
+            label="DIASTÓLICA (PAD)"
+            value={form.diastolic_bp}
+            onChange={(v) => setForm({ ...form, diastolic_bp: v })}
+            placeholder="80"
+            keyboardType="numeric"
+          />
+        </View>
       </View>
     </View>
   );
 }
 
 const styles = StyleSheet.create({
-  section: { gap: 20 },
+  section: { gap: 16 },
   row: { flexDirection: 'row', gap: 15, flexWrap: 'wrap' },
-  identityCard: { backgroundColor: 'rgba(0, 255, 159, 0.03)', padding: 20, borderWidth: 2, borderColor: COLORS.dim, gap: 15, marginBottom: 15, borderRadius: 8 },
+  identityCard: {
+    backgroundColor: 'rgba(0, 255, 159, 0.03)',
+    padding: 18,
+    borderWidth: 2,
+    borderColor: COLORS.dim,
+    gap: 12,
+    borderRadius: 8,
+  },
   inputGroup: { flex: 1, marginBottom: 15, minWidth: 140 },
-  inputLabel: { fontSize: 10, fontWeight: '900', color: COLORS.bone, marginBottom: 6, letterSpacing: 1, textTransform: 'uppercase' },
+  inputLabel: {
+    fontSize: 10,
+    fontWeight: '900',
+    color: COLORS.bone,
+    marginBottom: 8,
+    letterSpacing: 1,
+    textTransform: 'uppercase',
+  },
   miniBtnRow: { flexDirection: 'row', gap: 10 },
-  miniBtn: { flex: 1, height: 50, borderWidth: 1.5, borderColor: COLORS.dim, justifyContent: 'center', alignItems: 'center', backgroundColor: '#000', borderRadius: 6 },
+  miniBtn: {
+    flex: 1,
+    height: 50,
+    borderWidth: 1.5,
+    borderColor: COLORS.dim,
+    justifyContent: 'center',
+    alignItems: 'center',
+    backgroundColor: '#000',
+    borderRadius: 6,
+  },
   activeMiniBtn: { borderColor: COLORS.crimson, backgroundColor: 'rgba(255, 0, 60, 0.2)' },
   miniBtnText: { color: COLORS.muted, fontSize: 14, fontWeight: '900' },
   activeMiniBtnText: { color: COLORS.white },
+  activityBox: {
+    backgroundColor: 'rgba(255,255,255,0.03)',
+    borderWidth: 1,
+    borderColor: COLORS.bg4,
+    borderRadius: 8,
+    padding: 14,
+  },
+  chipRow: { flexDirection: 'row', flexWrap: 'wrap', gap: 8 },
+  chip: {
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderWidth: 1,
+    borderColor: COLORS.dim,
+    borderRadius: 6,
+    backgroundColor: '#000',
+    alignItems: 'center',
+    minWidth: 62,
+  },
+  chipActive: {
+    borderColor: COLORS.neon,
+    backgroundColor: 'rgba(0, 255, 159, 0.1)',
+  },
+  chipVal: { color: COLORS.white, fontSize: 12, fontWeight: '900' },
+  chipLbl: { color: COLORS.muted, fontSize: 9, marginTop: 2 },
+  bpCard: {
+    backgroundColor: 'rgba(255,255,255,0.03)',
+    borderWidth: 1,
+    borderColor: COLORS.bg4,
+    borderRadius: 8,
+    padding: 14,
+  },
+  bpHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
+  bpBadge: { fontSize: 11, fontWeight: '900', letterSpacing: 0.5 },
 });

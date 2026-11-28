@@ -1,20 +1,23 @@
 import React, { useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Alert } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Alert, KeyboardAvoidingView, Platform } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import * as Haptics from 'expo-haptics';
+import { safeImpact, safeSelection, HapticStyle } from '@/lib/haptics';
 
 import NeuralBackground from '@/components/NeuralBackground';
 import CyberInput from '@/components/CyberInput';
 import CyberButton from '@/components/CyberButton';
 import { COLORS, SPACING, RADIUS, FONTS } from '@/constants/theme';
+import { biochemicalService } from '@/lib/supabase';
+import { useAuthStore } from '@/store/authStore';
 
 export default function BiochemicalScreen() {
   const insets = useSafeAreaInsets();
   const { patientId } = useLocalSearchParams<{ patientId: string }>();
+  const { session } = useAuthStore();
   const [loading, setLoading] = useState(false);
-  
+
   const [form, setForm] = useState({
     glucosa: '',
     colesterol_total: '',
@@ -25,28 +28,76 @@ export default function BiochemicalScreen() {
     hba1c: '',
   });
 
+  const parseNum = (v: string): number | null => {
+    const trimmed = v.trim().replace(',', '.');
+    if (!trimmed) return null;
+    const n = parseFloat(trimmed);
+    return isNaN(n) ? null : n;
+  };
+
   const handleSave = async () => {
     if (!patientId) {
       return Alert.alert('Error', 'Falta el ID del paciente.');
     }
-    
+
+    const glucose_mg = parseNum(form.glucosa);
+    const insulin_u = parseNum(form.insulina);
+    const hba1c = parseNum(form.hba1c);
+    const total_chol = parseNum(form.colesterol_total);
+    const triglycerides = parseNum(form.trigliceridos);
+    const hdl = parseNum(form.hdl);
+    const ldl = parseNum(form.ldl);
+
+    if (
+      glucose_mg === null &&
+      insulin_u === null &&
+      hba1c === null &&
+      total_chol === null &&
+      triglycerides === null &&
+      hdl === null &&
+      ldl === null
+    ) {
+      return Alert.alert('Datos requeridos', 'Ingresa al menos un marcador bioquímico.');
+    }
+
+    const homa_ir =
+      glucose_mg !== null && insulin_u !== null && glucose_mg > 0 && insulin_u > 0
+        ? Math.round(((glucose_mg * insulin_u) / 405) * 100) / 100
+        : null;
+
     setLoading(true);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-    
-    // Simular guardado
-    setTimeout(() => {
-      setLoading(false);
-      Alert.alert('✅ Éxito', 'Bio-marcadores ingresados a la base de datos.', [
-        { text: 'OK', onPress: () => router.back() }
+    safeImpact(HapticStyle.Heavy);
+
+    try {
+      const { error } = await biochemicalService.create({
+        patient_id: patientId,
+        user_id: session?.user?.id || 'local-user',
+        exam_date: new Date().toISOString(),
+        glucose_mg,
+        insulin_u,
+        homa_ir,
+        hba1c,
+        total_chol,
+        triglycerides,
+        hdl,
+        ldl,
+      });
+      if (error) throw error;
+      Alert.alert('✅ Éxito', 'Bio-marcadores guardados localmente.', [
+        { text: 'OK', onPress: () => router.back() },
       ]);
-    }, 1500);
+    } catch (error: any) {
+      Alert.alert('Error', error?.message || 'No se pudieron guardar los bio-marcadores.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   return (
     <NeuralBackground>
       <View style={[styles.container, { paddingTop: insets.top }]}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => { Haptics.selectionAsync(); router.back(); }} style={styles.backBtn}>
+          <TouchableOpacity onPress={() => { safeSelection(); router.back(); }} style={styles.backBtn}>
             <Ionicons name="chevron-back" size={28} color={COLORS.sky} />
           </TouchableOpacity>
           <Ionicons name="flask" size={32} color={COLORS.sky} style={{ marginRight: 10 }} />
@@ -56,7 +107,8 @@ export default function BiochemicalScreen() {
           </View>
         </View>
 
-        <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
+          <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
           <View style={styles.card}>
             <Text style={styles.subtitle}>// INGRESO DE MARCADORES BIOQUÍMICOS</Text>
 
@@ -144,6 +196,7 @@ export default function BiochemicalScreen() {
             />
           </View>
         </ScrollView>
+        </KeyboardAvoidingView>
       </View>
     </NeuralBackground>
   );

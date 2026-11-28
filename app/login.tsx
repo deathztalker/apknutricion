@@ -11,7 +11,7 @@ import {
   ActivityIndicator,
   Alert,
   Animated,
-  Image
+  Image,
 } from 'react-native';
 import { router } from 'expo-router';
 import { COLORS, FONTS } from '../constants/theme';
@@ -20,7 +20,7 @@ import TerminalBackground from '../components/TerminalBackground';
 import { LinearGradient } from 'expo-linear-gradient';
 
 export default function Login() {
-  const { login, pin: currentPin, setPin: storeSetPin } = useAuthStore();
+  const { login, pin: currentPin, setPin: storeSetPin, _hasHydrated } = useAuthStore();
   const hasPin = !!currentPin;
 
   const [pin, setPin] = useState('');
@@ -32,29 +32,28 @@ export default function Login() {
   const flickerAnim = useRef(new Animated.Value(1)).current;
 
   useEffect(() => {
-    // Si ya tiene PIN y por alguna razón isSignUp es true, forzar a false
-    if (hasPin && isSignUp) {
-      setIsSignUp(false);
+    if (_hasHydrated) {
+      setIsSignUp(!currentPin);
     }
-  }, [hasPin]);
+  }, [_hasHydrated, currentPin]);
 
   useEffect(() => {
     const skullLoop = Animated.loop(
       Animated.sequence([
-        Animated.timing(skullAnim, { toValue: 1, duration: 2000, useNativeDriver: false }),
-        Animated.timing(skullAnim, { toValue: 0, duration: 2000, useNativeDriver: false }),
+        Animated.timing(skullAnim, { toValue: 1, duration: 2000, useNativeDriver: true }),
+        Animated.timing(skullAnim, { toValue: 0, duration: 2000, useNativeDriver: true }),
       ])
     );
     const flickerLoop = Animated.loop(
       Animated.sequence([
-        Animated.timing(flickerAnim, { toValue: 0.7, duration: 100, useNativeDriver: false }),
-        Animated.timing(flickerAnim, { toValue: 1, duration: 100, useNativeDriver: false }),
+        Animated.timing(flickerAnim, { toValue: 0.7, duration: 100, useNativeDriver: true }),
+        Animated.timing(flickerAnim, { toValue: 1, duration: 100, useNativeDriver: true }),
         Animated.delay(3000),
-        Animated.timing(flickerAnim, { toValue: 0.4, duration: 50, useNativeDriver: false }),
-        Animated.timing(flickerAnim, { toValue: 1, duration: 50, useNativeDriver: false }),
+        Animated.timing(flickerAnim, { toValue: 0.4, duration: 50, useNativeDriver: true }),
+        Animated.timing(flickerAnim, { toValue: 1, duration: 50, useNativeDriver: true }),
       ])
     );
-    const fadeIn = Animated.timing(fadeAnim, { toValue: 1, duration: 1500, useNativeDriver: false });
+    const fadeIn = Animated.timing(fadeAnim, { toValue: 1, duration: 1000, useNativeDriver: true });
 
     fadeIn.start();
     skullLoop.start();
@@ -80,13 +79,8 @@ export default function Login() {
     outputRange: [0.8, 1],
   });
 
-  const glowRadius = flickerAnim.interpolate({
-    inputRange: [0.4, 1],
-    outputRange: [5, 25],
-  });
-
   async function handleAuth() {
-    if (!pin) {
+    if (!pin.trim()) {
       Alert.alert('ERROR DE SISTEMA', 'PIN DE ACCESO REQUERIDO');
       return;
     }
@@ -94,11 +88,11 @@ export default function Login() {
     setLoading(true);
     try {
       if (isSignUp) {
-        storeSetPin(pin);
-        login(pin);
+        storeSetPin(pin.trim());
+        login(pin.trim());
         router.replace('/(app)/dashboard');
       } else {
-        const success = login(pin);
+        const success = login(pin.trim());
         if (success) {
           router.replace('/(app)/dashboard');
         } else {
@@ -118,17 +112,15 @@ export default function Login() {
         behavior={Platform.OS === 'ios' ? 'padding' : 'height'}
         style={styles.container}
       >
-        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false}>
+        <ScrollView contentContainerStyle={styles.scrollContent} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
           <Animated.View style={[styles.loginBox, { opacity: fadeAnim }]}>
-
-            {/* The Misfits / Punk Centerpiece */}
             <View style={styles.header}>
               <Animated.View style={{ transform: [{ scale: skullScale }], opacity: skullOpacity }}>
                 <View style={styles.avatarContainer}>
                   <Image source={require('../assets/images/camila_avatar.jpg')} style={styles.avatar} />
                 </View>
               </Animated.View>
-              <Animated.Text style={[styles.title, { textShadowRadius: glowRadius, opacity: flickerAnim }]}>
+              <Animated.Text style={[styles.title, { opacity: flickerAnim }]}>
                 MEOW CLUB
               </Animated.Text>
               <Text style={styles.subtitle}>SÍNTESIS DE ADN DIGITAL // MODO OFFLINE</Text>
@@ -136,7 +128,6 @@ export default function Login() {
             </View>
 
             <View style={styles.form}>
-
               <View style={styles.inputGroup}>
                 <Text style={styles.label}>{isSignUp ? 'CREAR PIN MAESTRO' : 'PIN DE ACCESO'}</Text>
                 <View style={styles.inputWrapper}>
@@ -149,6 +140,8 @@ export default function Login() {
                     secureTextEntry
                     keyboardType="numeric"
                     maxLength={8}
+                    returnKeyType="done"
+                    onSubmitEditing={handleAuth}
                   />
                 </View>
               </View>
@@ -162,7 +155,9 @@ export default function Login() {
                   colors={[COLORS.crimson, '#800000']}
                   style={StyleSheet.absoluteFill}
                 />
-                {loading ? <ActivityIndicator color={COLORS.white} /> : (
+                {loading ? (
+                  <ActivityIndicator color={COLORS.white} />
+                ) : (
                   <Text style={styles.authButtonText}>{isSignUp ? 'SINTETIZAR PIN' : 'SINCRONIZAR'}</Text>
                 )}
               </TouchableOpacity>
@@ -190,15 +185,14 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(5, 5, 5, 0.88)',
     borderWidth: 3,
     borderColor: COLORS.orange,
-    padding: 40,
-    borderRadius: 0,
+    padding: 36,
     shadowColor: COLORS.orange,
     shadowOffset: { width: 0, height: 0 },
     shadowOpacity: 0.6,
     shadowRadius: 25,
     elevation: 20,
   },
-  header: { alignItems: 'center', marginBottom: 40 },
+  header: { alignItems: 'center', marginBottom: 36 },
   avatarContainer: {
     padding: 6,
     borderRadius: 60,
@@ -214,22 +208,24 @@ const styles = StyleSheet.create({
     resizeMode: 'cover',
   },
   title: {
-    fontSize: 48,
+    fontSize: 44,
     fontFamily: FONTS.horror,
     color: COLORS.white,
     marginTop: 15,
     letterSpacing: 4,
     textAlign: 'center',
-    textShadowColor: '#000',
-    textShadowRadius: 10,
+    textShadowColor: COLORS.orange,
+    textShadowOffset: { width: 0, height: 0 },
+    textShadowRadius: 12,
   },
   subtitle: {
     fontSize: 10,
     color: COLORS.purple,
-    letterSpacing: 4,
+    letterSpacing: 3,
     textTransform: 'uppercase',
     fontWeight: '900',
     marginTop: 8,
+    textAlign: 'center',
   },
   line: {
     width: '50%',
@@ -257,21 +253,16 @@ const styles = StyleSheet.create({
     letterSpacing: 10,
   },
   authButton: {
-    height: 75,
-    borderRadius: 0,
+    height: 70,
     alignItems: 'center',
     justifyContent: 'center',
     marginTop: 15,
     backgroundColor: COLORS.orange,
-    shadowColor: COLORS.orange,
-    shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.7,
-    shadowRadius: 20,
     elevation: 15,
   },
   authButtonText: {
     color: COLORS.white,
-    fontSize: 28,
+    fontSize: 26,
     fontFamily: FONTS.horror,
     letterSpacing: 3,
   },

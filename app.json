@@ -2,7 +2,7 @@
   "expo": {
     "name": "NutriHorror",
     "slug": "nutri-cesfam",
-    "version": "1.0.0",
+    "version": "1.2.0",
     "orientation": "portrait",
     "icon": "./assets/icon.png",
     "userInterfaceStyle": "dark",
@@ -24,7 +24,7 @@
         "backgroundColor": "#0b0d12"
       },
       "package": "com.camila.nutricesfam",
-      "versionCode": 1
+      "versionCode": 3
     },
     "web": {
       "bundler": "metro",

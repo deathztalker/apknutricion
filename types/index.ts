@@ -50,11 +50,12 @@ export interface ClinicalRecord {
   waist_cm?: number;
   hip_cm?: number;
 
-  // Pliegues Faulkner
+  // Pliegues Faulkner / Heath-Carter
   fold_triceps?: number;
   fold_subscapular?: number;
   fold_supraspinal?: number;
   fold_abdominal?: number;
+  fold_calf?: number;
 
   // Calculados
   bmi?: number;
@@ -135,32 +136,75 @@ export interface ClinicalRecord {
 export interface MealPlan {
   id?: string;
   patient_id: string;
+  user_id?: string;
   record_id?: string;
   title?: string;
   kcal_target?: number;
   protein_target?: number;
   cho_target?: number;
   fat_target?: number;
-  portions?: {
-    dairy_low_fat: number;
-    dairy_high_fat: number;
-    meat_low_fat: number;
-    meat_med_fat: number;
-    meat_high_fat: number;
-    legumes: number;
-    cereals_no_fat: number;
-    cereals_fat: number;
-    vegetables_general: number;
-    vegetables_free: number;
-    fruits: number;
-    fats_no_cho: number;
-    fats_cho: number;
-    sugar: number;
-  };
-  plan_json?: MealPlanDay[];
+  total_kcal?: number;
+  prot_g?: number;
+  cho_g?: number;
+  fat_g?: number;
+  portions?: Record<string, number>;
+  plan_json?: MealPlanDay[] | Record<string, number>;
   notes?: string;
   start_date?: string;
   end_date?: string;
+  created_at?: string;
+}
+
+// ── Biochemical Record ─────────────────────────────────────
+export interface BiochemicalRecord {
+  id?: string;
+  patient_id: string;
+  user_id?: string;
+  exam_date: string;
+  glucose_mg?: number | null;
+  hba1c?: number | null;
+  insulin_u?: number | null;
+  homa_ir?: number | null;
+  total_chol?: number | null;
+  hdl?: number | null;
+  ldl?: number | null;
+  triglycerides?: number | null;
+  creatinine?: number | null;
+  gfr?: number | null;
+  albumin?: number | null;
+  hemoglobin?: number | null;
+  ferritin?: number | null;
+  uric_acid?: number | null;
+  tsh?: number | null;
+  vitamin_d?: number | null;
+  notes?: string;
+  created_at?: string;
+}
+
+// ── Lifestyle Record ───────────────────────────────────────
+export interface LifestyleRecord {
+  id?: string;
+  patient_id: string;
+  user_id?: string;
+  recorded_at: string;
+  sleep_hours?: number | null;
+  stress_level?: number | null;
+  daily_steps?: number | null;
+  sleep_quality?: string;
+  training_type?: string;
+  notes?: string;
+  created_at?: string;
+}
+
+// ── AI Interaction Log ─────────────────────────────────────
+export interface AIInteractionLog {
+  id?: string;
+  user_id?: string;
+  patient_id?: string;
+  record_id?: string;
+  prompt: string;
+  response: string;
+  interaction_type?: string;
   created_at?: string;
 }
 
@@ -194,6 +238,7 @@ export interface CalculationResult {
   bmr: number | null;
   bmrCunningham?: number | null;
   tdee: number | null;
+  adjustedTdee?: number | null;
   waterLiters: number | null;
   cvRisk: string | null;
   cvColor: string;
@@ -205,11 +250,15 @@ export interface CalculationResult {
   leanMassKg: number | null;
   foldSum: number | null;
   gfr: number | null;
+  gfrCkdEpi?: number | null;
+  gfrCockcroft?: number | null;
   kdigoStage: string | null;
+  kdigoColor?: string;
   estimatedHeight: number | null;
   weightLossPct: number | null;
   weightLossRisk: string | null;
   macros: MacroResult | null;
+  macroSum?: number;
   somatotype?: { endo: number; meso: number; ecto: number; x: number; y: number } | null;
   sarcopeniaRisk?: string | null;
 }
@@ -257,6 +306,7 @@ export interface RecordFormData {
   fold_subscapular: string;
   fold_supraspinal: string;
   fold_abdominal: string;
+  fold_calf?: string;
 
   systolic_bp: string;
   diastolic_bp: string;

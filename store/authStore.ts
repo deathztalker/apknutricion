@@ -5,10 +5,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 interface AuthState {
   isAuthenticated: boolean;
   pin: string | null;
+  session: { user: { id: string } } | null;
+  _hasHydrated: boolean;
+  setHasHydrated: (hydrated: boolean) => void;
   setPin: (pin: string) => void;
   login: (pin: string) => boolean;
   logout: () => void;
-  session: { user: { id: string } } | null;
 }
 
 export const useAuthStore = create<AuthState>()(
@@ -17,6 +19,8 @@ export const useAuthStore = create<AuthState>()(
       isAuthenticated: false,
       pin: null,
       session: null,
+      _hasHydrated: false,
+      setHasHydrated: (_hasHydrated) => set({ _hasHydrated }),
       setPin: (pin) => set({ pin }),
       login: (pin) => {
         const currentPin = get().pin;
@@ -32,6 +36,14 @@ export const useAuthStore = create<AuthState>()(
     {
       name: 'auth-storage',
       storage: createJSONStorage(() => AsyncStorage),
+      partialize: (state) => ({
+        isAuthenticated: state.isAuthenticated,
+        pin: state.pin,
+        session: state.session,
+      }),
+      onRehydrateStorage: () => (state) => {
+        state?.setHasHydrated(true);
+      },
     }
   )
 );

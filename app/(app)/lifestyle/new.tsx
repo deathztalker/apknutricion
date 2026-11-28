@@ -1,20 +1,23 @@
 import React, { useState } from 'react';
-import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Alert } from 'react-native';
+import { View, Text, ScrollView, StyleSheet, TouchableOpacity, Alert, KeyboardAvoidingView, Platform } from 'react-native';
 import { router, useLocalSearchParams } from 'expo-router';
 import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import * as Haptics from 'expo-haptics';
+import { safeImpact, safeSelection, HapticStyle } from '@/lib/haptics';
 
 import NeuralBackground from '@/components/NeuralBackground';
 import CyberInput from '@/components/CyberInput';
 import CyberButton from '@/components/CyberButton';
 import { COLORS, SPACING, RADIUS, FONTS } from '@/constants/theme';
+import { lifestyleService } from '@/lib/supabase';
+import { useAuthStore } from '@/store/authStore';
 
 export default function LifestyleScreen() {
   const insets = useSafeAreaInsets();
   const { patientId } = useLocalSearchParams<{ patientId: string }>();
+  const { session } = useAuthStore();
   const [loading, setLoading] = useState(false);
-  
+
   const [form, setForm] = useState({
     sueno_horas: '',
     estres_nivel: '',
@@ -23,21 +26,45 @@ export default function LifestyleScreen() {
     tipo_entrenamiento: 'FUERZA',
   });
 
+  const parseNum = (v: string): number | null => {
+    const trimmed = v.trim().replace(',', '.');
+    if (!trimmed) return null;
+    const n = parseFloat(trimmed);
+    return isNaN(n) ? null : n;
+  };
+
   const handleSave = async () => {
     if (!patientId) {
       return Alert.alert('Error', 'Falta el ID del paciente.');
     }
-    
+
+    const sleep_hours = parseNum(form.sueno_horas);
+    const stress_level = parseNum(form.estres_nivel);
+    const daily_steps = parseNum(form.pasos_diarios);
+
     setLoading(true);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
-    
-    // Simular guardado
-    setTimeout(() => {
-      setLoading(false);
-      Alert.alert('✅ Éxito', 'Rutina vital sincronizada correctamente.', [
-        { text: 'OK', onPress: () => router.back() }
+    safeImpact(HapticStyle.Heavy);
+
+    try {
+      const { error } = await lifestyleService.create({
+        patient_id: patientId,
+        user_id: session?.user?.id || 'local-user',
+        recorded_at: new Date().toISOString(),
+        sleep_hours,
+        stress_level,
+        daily_steps: daily_steps !== null ? Math.round(daily_steps) : null,
+        sleep_quality: form.calidad_sueno,
+        training_type: form.tipo_entrenamiento,
+      });
+      if (error) throw error;
+      Alert.alert('✅ Éxito', 'Rutina vital guardada localmente.', [
+        { text: 'OK', onPress: () => router.back() },
       ]);
-    }, 1500);
+    } catch (error: any) {
+      Alert.alert('Error', error?.message || 'No se pudo guardar la rutina vital.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   const renderToggle = (label: string, options: string[], fieldKey: keyof typeof form) => (
@@ -50,7 +77,7 @@ export default function LifestyleScreen() {
             <TouchableOpacity 
               key={opt}
               style={[styles.toggleBtn, isActive && styles.toggleBtnActive]}
-              onPress={() => { Haptics.selectionAsync(); setForm({...form, [fieldKey]: opt}); }}
+              onPress={() => { safeSelection(); setForm({...form, [fieldKey]: opt}); }}
             >
               <Text style={[styles.toggleTxt, isActive && styles.toggleTxtActive]}>{opt}</Text>
             </TouchableOpacity>
@@ -64,7 +91,7 @@ export default function LifestyleScreen() {
     <NeuralBackground>
       <View style={[styles.container, { paddingTop: insets.top }]}>
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => { Haptics.selectionAsync(); router.back(); }} style={styles.backBtn}>
+          <TouchableOpacity onPress={() => { safeSelection(); router.back(); }} style={styles.backBtn}>
             <Ionicons name="chevron-back" size={28} color={COLORS.gold} />
           </TouchableOpacity>
           <Ionicons name="body" size={32} color={COLORS.gold} style={{ marginRight: 10 }} />
@@ -74,7 +101,8 @@ export default function LifestyleScreen() {
           </View>
         </View>
 
-        <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false}>
+        <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
+          <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
           <View style={styles.card}>
             <Text style={styles.subtitle}>// MÉTRICAS DE RECUPERACIÓN</Text>
 
@@ -124,6 +152,7 @@ export default function LifestyleScreen() {
             />
           </View>
         </ScrollView>
+        </KeyboardAvoidingView>
       </View>
     </NeuralBackground>
   );

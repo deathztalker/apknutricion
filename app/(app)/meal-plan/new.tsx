@@ -2,7 +2,7 @@
 import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import {
   View, Text, ScrollView, StyleSheet, TouchableOpacity,
-  TextInput, ActivityIndicator, Alert, Platform,
+  TextInput, ActivityIndicator, Alert, Platform, KeyboardAvoidingView,
 } from 'react-native';
 import { useLocalSearchParams, router } from 'expo-router';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -12,7 +12,7 @@ import { mealPlanService } from '../../../lib/supabase';
 import NeuralBackground from '@/components/NeuralBackground';
 import { useAuthStore } from '../../../store/authStore';
 import { COLORS, FONTS, RADIUS } from '../../../constants/theme';
-import * as Haptics from 'expo-haptics';
+import { safeImpact, safeSelection, HapticStyle } from '../../../lib/haptics';
 
 // ─── Tipos ───────────────────────────────────────────────────────────────────
 
@@ -112,6 +112,7 @@ export default function ConstructorPlanAlimentario() {
   const insets = useSafeAreaInsets();
 
   const [porciones, setPorciones] = useState<Porciones>(PORCIONES_INICIALES);
+  const [planTitle, setPlanTitle] = useState('');
   const [guardando, setGuardando] = useState(false);
 
   const objetivos: NutrientValues = useMemo(() => ({
@@ -136,7 +137,8 @@ export default function ConstructorPlanAlimentario() {
   }, [porciones]);
 
   const actualizarPorcion = useCallback((key: EquivalentKey, valor: string) => {
-    const n = parseFloat(valor) || 0;
+    const normalized = valor.trim().replace(',', '.');
+    const n = parseFloat(normalized) || 0;
     setPorciones(prev => ({ ...prev, [key]: Math.max(0, n) }));
   }, []);
 
@@ -159,13 +161,13 @@ export default function ConstructorPlanAlimentario() {
     }
 
     setGuardando(true);
-    Haptics.impactAsync(Haptics.ImpactFeedbackStyle.Heavy);
+    safeImpact(HapticStyle.Heavy);
     
     try {
       const { error } = await mealPlanService.create({
         patient_id: patientId,
         user_id: session.user.id,
-        title: `Plan Alimentario ${new Date().toLocaleDateString('es-CL')}`,
+        title: planTitle.trim() || `Plan Alimentario ${new Date().toLocaleDateString('es-CL')}`,
         total_kcal: Math.round(totales.kcal),
         prot_g: Math.round(totales.prot * 10) / 10,
         cho_g: Math.round(totales.cho * 10) / 10,
@@ -191,17 +193,45 @@ export default function ConstructorPlanAlimentario() {
 
   return (
     <NeuralBackground>
-      <View style={[styles.container, { paddingTop: insets.top }]}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={[styles.container, { paddingTop: insets.top }]}>
         {/* ── Header ─────────────────────────────────────────────────────── */}
         <View style={styles.header}>
-          <TouchableOpacity onPress={() => { Haptics.selectionAsync(); router.back(); }} style={styles.backBtn}>
+          <TouchableOpacity onPress={() => { safeSelection(); router.back(); }} style={styles.backBtn}>
             <Ionicons name="chevron-back" size={28} color={COLORS.neon} />
           </TouchableOpacity>
-          <Ionicons name="restaurant" size={32} color={COLORS.neon} style={{ marginRight: 10 }} />
-          <View>
+          <Ionicons name="restaurant" size={30} color={COLORS.neon} style={{ marginRight: 10 }} />
+          <View style={{ flex: 1 }}>
             <Text style={styles.headerTitle}>PLAN ALIMENTARIO</Text>
-            <Text style={styles.headerSub}>ASIGNACIÓN DE RECURSOS</Text>
+            <Text style={styles.headerSub}>PORCIONES DE INTERCAMBIO INTA</Text>
           </View>
+          {objetivos.kcal > 0 && (
+            <View style={styles.kcalBadge}>
+              <Text style={[styles.kcalBadgeNum, { color: porcentajeKcal >= 90 && porcentajeKcal <= 110 ? COLORS.neon : COLORS.gold }]}>
+                {porcentajeKcal}%
+              </Text>
+              <Text style={styles.kcalBadgeLbl}>ADECUACIÓN</Text>
+            </View>
+          )}
+        </View>
+
+        <View style={styles.planMetaRow}>
+          <TextInput
+            style={styles.planTitleInput}
+            placeholder="Nombre del plan (opcional)"
+            placeholderTextColor={COLORS.dim}
+            value={planTitle}
+            onChangeText={setPlanTitle}
+          />
+          <TouchableOpacity
+            style={styles.resetBtn}
+            onPress={() => {
+              safeSelection();
+              setPorciones(PORCIONES_INICIALES);
+            }}
+          >
+            <Ionicons name="refresh" size={16} color={COLORS.crimson} />
+            <Text style={styles.resetBtnTxt}>LIMPIAR</Text>
+          </TouchableOpacity>
         </View>
 
         {/* ── Monitores de macros ─────────────────────────────────────────── */}
@@ -244,6 +274,7 @@ export default function ConstructorPlanAlimentario() {
         <ScrollView
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
+          keyboardShouldPersistTaps="handled"
         >
           {GRUPOS.map(grupo => (
             <GrupoEquivalentes
@@ -308,7 +339,7 @@ export default function ConstructorPlanAlimentario() {
             </LinearGradient>
           </TouchableOpacity>
         </ScrollView>
-      </View>
+      </KeyboardAvoidingView>
     </NeuralBackground>
   );
 }
@@ -416,6 +447,15 @@ interface TarjetaPorcionProps {
 function TarjetaPorcion({ alimentoKey, eq, valor, color, onActualizar, onAjustar }: TarjetaPorcionProps) {
   const kcalTotal = Math.round(eq.kcal * valor);
   const activo = valor > 0;
+  const [draft, setDraft] = useState(valor > 0 ? String(valor) : '0');
+
+  useEffect(() => {
+    const parsedDraft = parseFloat(draft.replace(',', '.'));
+    if (isNaN(parsedDraft) && valor === 0) return;
+    if (parsedDraft !== valor) {
+      setDraft(valor > 0 ? String(valor) : '0');
+    }
+  }, [valor]);
 
   return (
     <View style={[styles.tarjeta, activo && { borderColor: color + '55', backgroundColor: color + '08' }]}>
@@ -446,8 +486,12 @@ function TarjetaPorcion({ alimentoKey, eq, valor, color, onActualizar, onAjustar
           <TextInput
             style={[styles.input, { color: activo ? color : COLORS.muted }]}
             keyboardType="decimal-pad"
-            value={valor > 0 ? String(valor) : '0'}
-            onChangeText={v => onActualizar(alimentoKey, v)}
+            value={draft}
+            onChangeText={(v) => {
+              setDraft(v);
+              onActualizar(alimentoKey, v);
+            }}
+            onBlur={() => setDraft(valor > 0 ? String(valor) : '0')}
             selectTextOnFocus
           />
 
@@ -581,4 +625,8 @@ const styles = StyleSheet.create({
     gap: 10, paddingVertical: 16,
   },
   btnTexto: { fontSize: 15, fontWeight: '800', color: '#000', letterSpacing: 0.3 },
+  planMetaRow: { flexDirection: 'row', gap: 10, paddingHorizontal: 20, paddingTop: 12, alignItems: 'center' },
+  planTitleInput: { flex: 1, backgroundColor: '#000', borderWidth: 1, borderColor: COLORS.dim, borderRadius: 8, color: COLORS.white, paddingHorizontal: 12, paddingVertical: 8, fontSize: 12 },
+  resetBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderColor: COLORS.crimson, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: 'rgba(255,0,60,0.08)' },
+  resetBtnTxt: { color: COLORS.crimson, fontSize: 10, fontWeight: '900', letterSpacing: 1 },
 });

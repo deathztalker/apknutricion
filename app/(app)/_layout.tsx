@@ -1,39 +1,29 @@
 import { Stack, router } from 'expo-router';
-import { View, StyleSheet, TouchableOpacity, Alert } from 'react-native';
+import { View, StyleSheet, ActivityIndicator } from 'react-native';
 import { useEffect } from 'react';
-import { COLORS, FONTS } from '../../constants/theme';
-import { Ionicons } from '@expo/vector-icons';
+import { COLORS } from '../../constants/theme';
 import { useAuthStore } from '../../store/authStore';
-
 import ErrorBoundary from '../../components/ErrorBoundary';
 
 export default function AppLayout() {
   const isAuthenticated = useAuthStore((state) => state.isAuthenticated);
+  const hasHydrated = useAuthStore((state) => state._hasHydrated);
 
   useEffect(() => {
-    if (!isAuthenticated) {
+    if (hasHydrated && !isAuthenticated) {
       router.replace('/');
     }
-  }, [isAuthenticated]);
+  }, [hasHydrated, isAuthenticated]);
+
+  if (!hasHydrated) {
+    return (
+      <View style={styles.loading}>
+        <ActivityIndicator size="large" color={COLORS.neon} />
+      </View>
+    );
+  }
 
   if (!isAuthenticated) return null;
-
-  const ProfileHeader = () => (
-    <TouchableOpacity 
-      onPress={() => {
-        Alert.alert(
-          "SYNDROME OS v9.0",
-          "Sistema de Análisis Nutricional Clínico.\nCreado por: Camila Olivares Arce",
-          [{ text: "CERRAR", style: 'cancel' }]
-        );
-      }}
-      style={{ marginRight: 15, flexDirection: 'row', alignItems: 'center', gap: 10 }}
-    >
-      <View style={styles.avatarContainer}>
-        <Ionicons name="skull" size={20} color={COLORS.primary} />
-      </View>
-    </TouchableOpacity>
-  );
 
   return (
     <ErrorBoundary>
@@ -49,6 +39,8 @@ export default function AppLayout() {
         <Stack.Screen name="calculator" options={{ title: 'SOBREESCRITURA BIOMÉTRICA' }} />
         <Stack.Screen name="patient/[id]/labs" options={{ title: 'TERMINAL BIOQUÍMICO' }} />
         <Stack.Screen name="meal-plan/new" options={{ title: 'CONSTRUCTOR DE PORCIONES' }} />
+        <Stack.Screen name="biochemical/new" options={{ title: 'TERMINAL BIOQUÍMICO' }} />
+        <Stack.Screen name="lifestyle/new" options={{ title: 'RUTINA VITAL' }} />
         <Stack.Screen name="ai-chat" options={{ title: 'NUTRIBOT IA', presentation: 'modal' }} />
       </Stack>
     </ErrorBoundary>
@@ -62,15 +54,4 @@ const styles = StyleSheet.create({
     justifyContent: 'center',
     alignItems: 'center',
   },
-  avatarContainer: {
-    width: 34, 
-    height: 34, 
-    borderRadius: 17, 
-    backgroundColor: COLORS.bg3, 
-    borderWidth: 1, 
-    borderColor: COLORS.primary, 
-    overflow: 'hidden', 
-    justifyContent: 'center', 
-    alignItems: 'center'
-  }
 });
