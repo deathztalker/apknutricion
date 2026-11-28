@@ -9,6 +9,7 @@ import { formatChileanRUT, validateChileanRUT } from '@/lib/calculations';
 import { COLORS, SPACING, RADIUS, FONTS, INSURANCE_OPTIONS } from '@/constants/theme';
 import { PatientFormData } from '@/types';
 import NeuralBackground from '@/components/NeuralBackground';
+import { ScreenHeader } from '@/components/ui/ScreenHeader';
 import CyberInput from '@/components/CyberInput';
 import CyberButton from '@/components/CyberButton';
 import { useAuthStore } from '@/store/authStore';
@@ -75,23 +76,13 @@ export default function NewPatientScreen() {
 
   return (
     <NeuralBackground>
-      <View style={[styles.container, { paddingTop: insets.top }]}>
-        <View style={styles.header}>
-          <TouchableOpacity
-            onPress={() => {
-              safeSelection();
-              router.back();
-            }}
-            style={styles.backBtn}
-          >
-            <Ionicons name="chevron-back" size={28} color={COLORS.neon} />
-          </TouchableOpacity>
-          <Ionicons name="person-add" size={32} color={COLORS.neon} style={{ marginRight: 10 }} />
-          <View>
-            <Text style={styles.headerTitle}>REGISTRO DE SUJETO</Text>
-            <Text style={styles.headerSub}>SISTEMA DE INGRESO BIOMÉTRICO</Text>
-          </View>
-        </View>
+      <View style={styles.container}>
+        <ScreenHeader
+          title="NUEVO PACIENTE"
+          subtitle="REGISTRO CLÍNICO BIOMÉTRICO"
+          icon="person-add"
+          accentColor={COLORS.neon}
+        />
 
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
           <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">

@@ -132,6 +132,9 @@ export interface ClinicalRecord {
   created_at?: string;
 }
 
+export type MealSlotKey = 'desayuno' | 'colacion' | 'almuerzo' | 'once' | 'cena';
+export type MealSchedule = Record<MealSlotKey, Partial<Record<string, number>>>;
+
 // ── Meal Plan ──────────────────────────────────────────────
 export interface MealPlan {
   id?: string;
@@ -148,6 +151,7 @@ export interface MealPlan {
   cho_g?: number;
   fat_g?: number;
   portions?: Record<string, number>;
+  meal_schedule?: MealSchedule;
   plan_json?: MealPlanDay[] | Record<string, number>;
   notes?: string;
   start_date?: string;

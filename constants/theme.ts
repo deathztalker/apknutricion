@@ -31,8 +31,8 @@ export const COLORS = {
 
   // Text - High contrast
   text:   '#F8FAFC',
-  muted:  '#A0A0B0',
-  dim:    '#707080',
+  muted:  '#B8BFD0',
+  dim:    '#8E96A8',
   white:  '#FFFFFF',
   bone:   '#F0F0F0',
 

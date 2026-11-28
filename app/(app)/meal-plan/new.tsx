@@ -10,13 +10,26 @@ import { Ionicons } from '@expo/vector-icons';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { mealPlanService } from '../../../lib/supabase';
 import NeuralBackground from '@/components/NeuralBackground';
+import { ScreenHeader } from '@/components/ui/ScreenHeader';
 import { useAuthStore } from '../../../store/authStore';
 import { COLORS, FONTS, RADIUS } from '../../../constants/theme';
 import { safeImpact, safeSelection, HapticStyle } from '../../../lib/haptics';
+import { MealSchedule, MealSlotKey } from '../../../types';
+import {
+  INTA_EQUIVALENTS as EQUIVALENTES,
+  INTA_PRESETS,
+  INITIAL_PORTIONS as PORCIONES_INICIALES,
+  MEAL_SLOTS,
+  createEmptySchedule,
+  autoDistributeSchedule,
+  computeSlotTotals,
+  computeAssignedTotals,
+  EquivalentKey,
+  Porciones,
+  computeMealTotals,
+} from '../../../lib/mealPresets';
 
 // ─── Tipos ───────────────────────────────────────────────────────────────────
-
-type EquivalentKey = keyof typeof EQUIVALENTES;
 
 interface NutrientValues {
   kcal: number;
@@ -27,33 +40,12 @@ interface NutrientValues {
 
 interface Totals extends NutrientValues { }
 
-type Porciones = Record<EquivalentKey, number>;
-
 interface GrupoAlimento {
   titulo: string;
   icono: string;
   color: string;
   items: EquivalentKey[];
 }
-
-// ─── Tabla de Equivalentes (MINSAL/EDALNU) ───────────────────────────────────
-
-const EQUIVALENTES = {
-  lacteo_bajo_grasa: { kcal: 70, prot: 7, fat: 0, cho: 10, nombre: 'Lácteo bajo en grasa', ejemplo: 'leche descremada, yogur 0%' },
-  lacteo_alto_grasa: { kcal: 110, prot: 7, fat: 6, cho: 10, nombre: 'Lácteo alto en grasa', ejemplo: 'leche entera, yogur entero' },
-  carne_baja_grasa: { kcal: 65, prot: 11, fat: 2, cho: 0, nombre: 'Carne magra', ejemplo: 'pechuga, atún al agua, claras' },
-  carne_media_grasa: { kcal: 115, prot: 11, fat: 8, cho: 0, nombre: 'Carne semi-grasa', ejemplo: 'huevo entero, pollo con piel' },
-  carne_alta_grasa: { kcal: 170, prot: 11, fat: 14, cho: 0, nombre: 'Carne grasa', ejemplo: 'costillar, embutido magro' },
-  legumbres: { kcal: 170, prot: 9, fat: 1, cho: 30, nombre: 'Legumbres', ejemplo: 'lentejas, garbanzos, porotos' },
-  cereales_sin_grasa: { kcal: 140, prot: 3, fat: 1, cho: 30, nombre: 'Cereal sin grasa', ejemplo: 'arroz, avena, marraqueta, papa' },
-  cereales_con_grasa: { kcal: 200, prot: 3, fat: 10, cho: 25, nombre: 'Cereal con grasa', ejemplo: 'galletas, pan de molde, granola' },
-  verdura_general: { kcal: 30, prot: 2, fat: 0, cho: 5, nombre: 'Verdura general', ejemplo: 'zanahoria, brócoli, espinaca' },
-  verdura_libre: { kcal: 10, prot: 1, fat: 0, cho: 2, nombre: 'Verdura libre', ejemplo: 'lechuga, pepino, apio, tomate' },
-  fruta: { kcal: 65, prot: 0, fat: 0, cho: 15, nombre: 'Fruta', ejemplo: 'manzana, naranja, plátano' },
-  grasa_sin_cho: { kcal: 180, prot: 0, fat: 20, cho: 0, nombre: 'Grasa sin CHO', ejemplo: 'aceite, mantequilla, palta' },
-  grasa_con_cho: { kcal: 200, prot: 5, fat: 15, cho: 10, nombre: 'Grasa con CHO', ejemplo: 'maní, nueces, semillas' },
-  azucar: { kcal: 40, prot: 0, fat: 0, cho: 10, nombre: 'Azúcar / dulces', ejemplo: 'azúcar, miel, mermelada' },
-} as const;
 
 const GRUPOS: GrupoAlimento[] = [
   {
@@ -94,14 +86,6 @@ const GRUPOS: GrupoAlimento[] = [
   },
 ];
 
-const PORCIONES_INICIALES: Porciones = {
-  lacteo_bajo_grasa: 0, lacteo_alto_grasa: 0,
-  carne_baja_grasa: 0, carne_media_grasa: 0, carne_alta_grasa: 0,
-  legumbres: 0, cereales_sin_grasa: 0, cereales_con_grasa: 0,
-  verdura_general: 0, verdura_libre: 0,
-  fruta: 0, grasa_sin_cho: 0, grasa_con_cho: 0, azucar: 0,
-};
-
 // ─── Componente principal ─────────────────────────────────────────────────────
 
 export default function ConstructorPlanAlimentario() {
@@ -112,6 +96,9 @@ export default function ConstructorPlanAlimentario() {
   const insets = useSafeAreaInsets();
 
   const [porciones, setPorciones] = useState<Porciones>(PORCIONES_INICIALES);
+  const [schedule, setSchedule] = useState<MealSchedule>(createEmptySchedule);
+  const [viewMode, setViewMode] = useState<'portions' | 'schedule'>('portions');
+  const [activeSlot, setActiveSlot] = useState<MealSlotKey>('desayuno');
   const [planTitle, setPlanTitle] = useState('');
   const [guardando, setGuardando] = useState(false);
 
@@ -122,19 +109,15 @@ export default function ConstructorPlanAlimentario() {
     fat: parseFloat(fat ?? '0'),
   }), [kcal, prot, cho, fat]);
 
-  const totales: Totals = useMemo(() => {
-    let k = 0, p = 0, c = 0, f = 0;
-    for (const key of Object.keys(porciones) as EquivalentKey[]) {
-      const cant = porciones[key];
-      if (!cant) continue;
-      const eq = EQUIVALENTES[key];
-      k += eq.kcal * cant;
-      p += eq.prot * cant;
-      c += eq.cho * cant;
-      f += eq.fat * cant;
-    }
-    return { kcal: k, prot: p, cho: c, fat: f };
-  }, [porciones]);
+  const totales: Totals = useMemo(() => computeMealTotals(porciones), [porciones]);
+  const assignedTotals = useMemo(() => computeAssignedTotals(schedule), [schedule]);
+  const activeSlotCount = useMemo(
+    () =>
+      MEAL_SLOTS.filter((s) =>
+        Object.values(schedule[s.key] || {}).some((qty) => typeof qty === 'number' && qty > 0)
+      ).length,
+    [schedule]
+  );
 
   const actualizarPorcion = useCallback((key: EquivalentKey, valor: string) => {
     const normalized = valor.trim().replace(',', '.');
@@ -149,6 +132,20 @@ export default function ConstructorPlanAlimentario() {
     }));
   }, []);
 
+  const ajustarSlotPorcion = useCallback((slotKey: MealSlotKey, eqKey: EquivalentKey, delta: number) => {
+    setSchedule((prev) => {
+      const curr = Number(prev[slotKey]?.[eqKey] || 0);
+      const nextVal = Math.max(0, Math.round((curr + delta) * 10) / 10);
+      const nextSlot = { ...(prev[slotKey] || {}) };
+      if (nextVal <= 0) {
+        delete nextSlot[eqKey];
+      } else {
+        nextSlot[eqKey] = nextVal;
+      }
+      return { ...prev, [slotKey]: nextSlot };
+    });
+  }, []);
+
   const handleGuardar = async () => {
     if (!patientId || !session?.user) {
       Alert.alert('Error', 'No hay un paciente o sesión asociada.');
@@ -159,6 +156,8 @@ export default function ConstructorPlanAlimentario() {
       Alert.alert('Sin porciones', 'Agrega al menos una porción antes de guardar.');
       return;
     }
+
+    const finalSchedule = activeSlotCount > 0 ? schedule : autoDistributeSchedule(porciones);
 
     setGuardando(true);
     safeImpact(HapticStyle.Heavy);
@@ -173,6 +172,7 @@ export default function ConstructorPlanAlimentario() {
         cho_g: Math.round(totales.cho * 10) / 10,
         fat_g: Math.round(totales.fat * 10) / 10,
         portions: porciones,
+        meal_schedule: finalSchedule,
         plan_json: porciones,
       });
       if (error) throw error;
@@ -193,26 +193,24 @@ export default function ConstructorPlanAlimentario() {
 
   return (
     <NeuralBackground>
-      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={[styles.container, { paddingTop: insets.top }]}>
+      <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={styles.container}>
         {/* ── Header ─────────────────────────────────────────────────────── */}
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => { safeSelection(); router.back(); }} style={styles.backBtn}>
-            <Ionicons name="chevron-back" size={28} color={COLORS.neon} />
-          </TouchableOpacity>
-          <Ionicons name="restaurant" size={30} color={COLORS.neon} style={{ marginRight: 10 }} />
-          <View style={{ flex: 1 }}>
-            <Text style={styles.headerTitle}>PLAN ALIMENTARIO</Text>
-            <Text style={styles.headerSub}>PORCIONES DE INTERCAMBIO INTA</Text>
-          </View>
-          {objetivos.kcal > 0 && (
-            <View style={styles.kcalBadge}>
-              <Text style={[styles.kcalBadgeNum, { color: porcentajeKcal >= 90 && porcentajeKcal <= 110 ? COLORS.neon : COLORS.gold }]}>
-                {porcentajeKcal}%
-              </Text>
-              <Text style={styles.kcalBadgeLbl}>ADECUACIÓN</Text>
-            </View>
-          )}
-        </View>
+        <ScreenHeader
+          title="PLAN ALIMENTARIO"
+          subtitle="PORCIONES DE INTERCAMBIO INTA"
+          icon="restaurant"
+          accentColor={COLORS.neon}
+          rightElement={
+            objetivos.kcal > 0 ? (
+              <View style={styles.kcalBadge}>
+                <Text style={[styles.kcalBadgeNum, { color: porcentajeKcal >= 90 && porcentajeKcal <= 110 ? COLORS.neon : COLORS.gold }]}>
+                  {porcentajeKcal}%
+                </Text>
+                <Text style={styles.kcalBadgeLbl}>ADECUACIÓN</Text>
+              </View>
+            ) : undefined
+          }
+        />
 
         <View style={styles.planMetaRow}>
           <TextInput
@@ -227,11 +225,36 @@ export default function ConstructorPlanAlimentario() {
             onPress={() => {
               safeSelection();
               setPorciones(PORCIONES_INICIALES);
+              setSchedule(createEmptySchedule());
             }}
           >
             <Ionicons name="refresh" size={16} color={COLORS.crimson} />
             <Text style={styles.resetBtnTxt}>LIMPIAR</Text>
           </TouchableOpacity>
+        </View>
+
+        {/* ── Plantillas rápidas INTA ────────────────────────────────────── */}
+        <View style={styles.presetStrip}>
+          <Text style={styles.presetStripTitle}>PLANTILLAS INTA RÁPIDAS:</Text>
+          <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.presetScroll}>
+            {INTA_PRESETS.map((preset) => (
+              <TouchableOpacity
+                key={preset.id}
+                style={styles.presetPill}
+                onPress={() => {
+                  safeSelection();
+                  setPorciones(preset.portions);
+                  setSchedule(autoDistributeSchedule(preset.portions));
+                  if (!planTitle.trim()) {
+                    setPlanTitle(`Pauta ${preset.label} · ${preset.tag}`);
+                  }
+                }}
+              >
+                <Text style={styles.presetPillVal}>{preset.label}</Text>
+                <Text style={styles.presetPillTag}>{preset.tag}</Text>
+              </TouchableOpacity>
+            ))}
+          </ScrollView>
         </View>
 
         {/* ── Monitores de macros ─────────────────────────────────────────── */}
@@ -270,21 +293,141 @@ export default function ConstructorPlanAlimentario() {
           />
         </View>
 
-        {/* ── Lista de grupos ─────────────────────────────────────────────── */}
+        {/* ── Selector Modo: Porciones vs Tiempos de Comida ────────────────── */}
+        <View style={styles.modeRow}>
+          <TouchableOpacity
+            style={[styles.modeBtn, viewMode === 'portions' && styles.modeBtnActive]}
+            onPress={() => {
+              safeSelection();
+              setViewMode('portions');
+            }}
+          >
+            <Text style={[styles.modeTxt, viewMode === 'portions' && styles.modeTxtActive]}>
+              1. PORCIONES
+            </Text>
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={[styles.modeBtn, viewMode === 'schedule' && styles.modeBtnActive]}
+            onPress={() => {
+              safeSelection();
+              setViewMode('schedule');
+            }}
+          >
+            <Text style={[styles.modeTxt, viewMode === 'schedule' && styles.modeTxtActive]}>
+              2. TIEMPOS DE COMIDA ({activeSlotCount}/5)
+            </Text>
+          </TouchableOpacity>
+        </View>
+
+        {/* ── Contenido scrollable ─────────────────────────────────────────── */}
         <ScrollView
           contentContainerStyle={styles.scrollContent}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
         >
-          {GRUPOS.map(grupo => (
-            <GrupoEquivalentes
-              key={grupo.titulo}
-              grupo={grupo}
-              porciones={porciones}
-              onActualizar={actualizarPorcion}
-              onAjustar={ajustarPorcion}
-            />
-          ))}
+          {viewMode === 'portions' ? (
+            GRUPOS.map(grupo => (
+              <GrupoEquivalentes
+                key={grupo.titulo}
+                grupo={grupo}
+                porciones={porciones}
+                onActualizar={actualizarPorcion}
+                onAjustar={ajustarPorcion}
+              />
+            ))
+          ) : (
+            <View style={{ gap: 12 }}>
+              <TouchableOpacity
+                style={styles.autoDistBtn}
+                onPress={() => {
+                  const totalSum = Object.values(porciones).reduce((a, b) => a + b, 0);
+                  if (totalSum <= 0) {
+                    Alert.alert('Sin porciones', 'Agrega porciones o elige una plantilla INTA primero.');
+                    return;
+                  }
+                  safeImpact(HapticStyle.Medium);
+                  setSchedule(autoDistributeSchedule(porciones));
+                }}
+              >
+                <Ionicons name="sparkles" size={16} color={COLORS.neon} />
+                <Text style={styles.autoDistTxt}>AUTO-DISTRIBUIR PORCIONES 🐱</Text>
+              </TouchableOpacity>
+
+              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+                {MEAL_SLOTS.map((slot) => {
+                  const slotTotals = computeSlotTotals(schedule[slot.key]);
+                  const isCurrent = activeSlot === slot.key;
+                  return (
+                    <TouchableOpacity
+                      key={slot.key}
+                      style={[styles.slotPill, isCurrent && styles.slotPillActive]}
+                      onPress={() => {
+                        safeSelection();
+                        setActiveSlot(slot.key);
+                      }}
+                    >
+                      <Text style={[styles.slotLabel, isCurrent && { color: COLORS.neon }]}>{slot.label}</Text>
+                      <Text style={styles.slotTime}>{slot.time} · {Math.round(slotTotals.kcal)} kcal</Text>
+                    </TouchableOpacity>
+                  );
+                })}
+              </ScrollView>
+
+              {(Object.keys(EQUIVALENTES) as EquivalentKey[]).filter((k) => porciones[k] > 0).length === 0 ? (
+                <View style={styles.emptyScheduleCard}>
+                  <Text style={styles.emptyScheduleTxt}>
+                    No hay porciones diarias cargadas. Elige una plantilla INTA arriba o vuelve a "1. PORCIONES".
+                  </Text>
+                </View>
+              ) : (
+                (Object.keys(EQUIVALENTES) as EquivalentKey[])
+                  .filter((k) => porciones[k] > 0)
+                  .map((eqKey) => {
+                    const eq = EQUIVALENTES[eqKey];
+                    const target = porciones[eqKey];
+                    const assigned = assignedTotals[eqKey] || 0;
+                    const slotVal = Number(schedule[activeSlot]?.[eqKey] || 0);
+                    const diff = Math.round((assigned - target) * 10) / 10;
+                    const badgeColor =
+                      Math.abs(diff) < 0.05 ? COLORS.neon : diff > 0 ? COLORS.crimson : COLORS.gold;
+
+                    return (
+                      <View key={eqKey} style={styles.schedRow}>
+                        <View style={{ flex: 1 }}>
+                          <Text style={styles.schedName}>{eq.nombre}</Text>
+                          <Text style={[styles.schedMeta, { color: badgeColor }]}>
+                            Asignado {assigned} / {target} {Math.abs(diff) < 0.05 ? '✓' : diff > 0 ? '(excede)' : '(faltan)'}
+                          </Text>
+                        </View>
+                        <View style={styles.stepper}>
+                          <TouchableOpacity
+                            style={[styles.stepBtn, { borderColor: COLORS.dim, borderRadius: 6 }]}
+                            onPress={() => {
+                              safeSelection();
+                              ajustarSlotPorcion(activeSlot, eqKey, -0.5);
+                            }}
+                          >
+                            <Ionicons name="remove" size={16} color={COLORS.bone} />
+                          </TouchableOpacity>
+                          <Text style={[styles.schedVal, { color: slotVal > 0 ? COLORS.neon : COLORS.dim }]}>
+                            {slotVal}
+                          </Text>
+                          <TouchableOpacity
+                            style={[styles.stepBtn, { borderColor: COLORS.neon, borderRadius: 6 }]}
+                            onPress={() => {
+                              safeSelection();
+                              ajustarSlotPorcion(activeSlot, eqKey, 0.5);
+                            }}
+                          >
+                            <Ionicons name="add" size={16} color={COLORS.neon} />
+                          </TouchableOpacity>
+                        </View>
+                      </View>
+                    );
+                  })
+              )}
+            </View>
+          )}
 
           {/* ── Resumen de macros ─────────────────────────────────────────── */}
           <View style={styles.resumenCard}>
@@ -536,15 +679,15 @@ const styles = StyleSheet.create({
 
   // Monitores
   monitors: {
-    flexDirection: 'row', gap: 15, padding: 20,
+    flexDirection: 'row', gap: 10, paddingHorizontal: 16, paddingVertical: 12,
     flexWrap: 'wrap',
   },
   monitor: {
-    width: '47%', backgroundColor: 'rgba(10,10,15,0.7)',
-    borderWidth: 2, borderColor: COLORS.dim,
-    padding: 15, gap: 10,
+    flexBasis: '47%', flexGrow: 1, minWidth: 140, backgroundColor: 'rgba(10,10,15,0.7)',
+    borderWidth: 1.5, borderColor: COLORS.dim, borderRadius: 8,
+    padding: 12, gap: 6,
     position: 'relative',
-    shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 10
+    shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 8
   },
   monitorHeader: { flexDirection: 'row', alignItems: 'center', gap: 5 },
   monitorLabel: { fontSize: 10, color: COLORS.muted, fontWeight: '900', textTransform: 'uppercase', letterSpacing: 1 },
@@ -629,4 +772,75 @@ const styles = StyleSheet.create({
   planTitleInput: { flex: 1, backgroundColor: '#000', borderWidth: 1, borderColor: COLORS.dim, borderRadius: 8, color: COLORS.white, paddingHorizontal: 12, paddingVertical: 8, fontSize: 12 },
   resetBtn: { flexDirection: 'row', alignItems: 'center', gap: 4, borderWidth: 1, borderColor: COLORS.crimson, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8, backgroundColor: 'rgba(255,0,60,0.08)' },
   resetBtnTxt: { color: COLORS.crimson, fontSize: 10, fontWeight: '900', letterSpacing: 1 },
+  presetStrip: { paddingHorizontal: 20, paddingTop: 10, gap: 6 },
+  presetStripTitle: { color: COLORS.muted, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 },
+  presetScroll: { gap: 8, paddingRight: 16 },
+  presetPill: {
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    borderWidth: 1,
+    borderColor: 'rgba(0,255,159,0.35)',
+    borderRadius: 8,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+  },
+  presetPillVal: { color: COLORS.neon, fontSize: 11, fontWeight: '900' },
+  presetPillTag: { color: COLORS.muted, fontSize: 9.5, marginTop: 1 },
+  modeRow: { flexDirection: 'row', gap: 8, paddingHorizontal: 16, paddingBottom: 10 },
+  modeBtn: {
+    flex: 1,
+    paddingVertical: 9,
+    alignItems: 'center',
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.dim,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+  },
+  modeBtnActive: { borderColor: COLORS.neon, backgroundColor: 'rgba(0,255,159,0.12)' },
+  modeTxt: { color: COLORS.muted, fontSize: 10.5, fontWeight: '900', letterSpacing: 0.6 },
+  modeTxtActive: { color: COLORS.neon },
+  autoDistBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+    gap: 8,
+    paddingVertical: 11,
+    borderRadius: 10,
+    borderWidth: 1.5,
+    borderColor: COLORS.neon,
+    backgroundColor: 'rgba(0,255,159,0.1)',
+  },
+  autoDistTxt: { color: COLORS.neon, fontSize: 12, fontWeight: '900', letterSpacing: 0.8 },
+  slotPill: {
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.dim,
+    backgroundColor: 'rgba(0,0,0,0.7)',
+  },
+  slotPillActive: { borderColor: COLORS.neon, backgroundColor: 'rgba(0,255,159,0.12)' },
+  slotLabel: { color: COLORS.bone, fontSize: 12, fontWeight: '900' },
+  slotTime: { color: COLORS.muted, fontSize: 9.5, marginTop: 2 },
+  schedRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 10,
+    backgroundColor: 'rgba(10,10,20,0.85)',
+    borderWidth: 1,
+    borderColor: COLORS.bg4,
+    borderRadius: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 10,
+  },
+  schedName: { color: COLORS.white, fontSize: 13, fontWeight: '800' },
+  schedMeta: { fontSize: 10.5, fontWeight: '800', marginTop: 2 },
+  schedVal: { width: 34, textAlign: 'center', fontSize: 15, fontWeight: '900', fontFamily: FONTS.space },
+  emptyScheduleCard: {
+    padding: 18,
+    borderWidth: 1.5,
+    borderStyle: 'dashed',
+    borderColor: COLORS.dim,
+    borderRadius: 10,
+  },
+  emptyScheduleTxt: { color: COLORS.muted, fontSize: 12, textAlign: 'center', lineHeight: 18 },
 });

@@ -15,10 +15,14 @@ import { safeImpact, safeSelection, HapticStyle } from '../../lib/haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Animated, Easing } from 'react-native';
 import NeuralBackground from '../../components/NeuralBackground';
+import { AppBottomNav } from '../../components/ui/AppBottomNav';
+import { evaluateClinicalReminders, ClinicalReminder } from '../../lib/reminders';
 
 export default function Dashboard() {
   const insets = useSafeAreaInsets();
   const [activeView, setActiveView] = useState<'directorio' | 'historial'>('directorio');
+  const [riskFilter, setRiskFilter] = useState<'all' | 'critical' | 'stable'>('all');
+  const [alertsExpanded, setAlertsExpanded] = useState(false);
   const [records, setRecords] = useState<any[]>([]);
   const [search, setSearch] = useState('');
   const [loading, setLoading] = useState(true);
@@ -48,20 +52,8 @@ export default function Dashboard() {
     return map;
   }, [guestRecords]);
 
-  const filteredPatients = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return patients;
-    return patients.filter((p) =>
-      p.full_name?.toLowerCase().includes(q) ||
-      p.rut?.toLowerCase().includes(q) ||
-      p.commune?.toLowerCase().includes(q) ||
-      p.insurance?.toLowerCase().includes(q)
-    );
-  }, [patients, search]);
-
-  const stats = useMemo(() => {
-    const total = patients.length;
-    const critical = patients.filter((p) => {
+  const isHighRiskPatient = useCallback(
+    (p: Patient) => {
       const latest = p.id ? latestRecordByPatient.get(p.id) : null;
       if (latest) {
         const bmi = latest.bmi;
@@ -69,14 +61,52 @@ export default function Dashboard() {
         const adultHighRisk = p.age < 65 && bmi != null && (bmi < 18.5 || bmi >= 30);
         const bpRisk = (latest.systolic_bp ?? 0) >= 140 || (latest.diastolic_bp ?? 0) >= 90;
         const cvRisk = latest.cv_risk === 'Riesgo alto';
-        const renalRisk = latest.kdigo_stage && !latest.kdigo_stage.startsWith('G1') && !latest.kdigo_stage.startsWith('G2');
+        const renalRisk =
+          latest.kdigo_stage && !latest.kdigo_stage.startsWith('G1') && !latest.kdigo_stage.startsWith('G2');
         if (elderlyHighRisk || adultHighRisk || bpRisk || cvRisk || renalRisk) return true;
       }
       return p.age > 0 && p.age > 75;
-    }).length;
+    },
+    [latestRecordByPatient]
+  );
+
+  const filteredPatients = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return patients.filter((p) => {
+      const matchesQuery =
+        !q ||
+        p.full_name?.toLowerCase().includes(q) ||
+        p.rut?.toLowerCase().includes(q) ||
+        p.commune?.toLowerCase().includes(q) ||
+        p.insurance?.toLowerCase().includes(q);
+      if (!matchesQuery) return false;
+      if (riskFilter === 'critical') return isHighRiskPatient(p);
+      if (riskFilter === 'stable') return !isHighRiskPatient(p);
+      return true;
+    });
+  }, [patients, search, riskFilter, isHighRiskPatient]);
+
+  const stats = useMemo(() => {
+    const total = patients.length;
+    const critical = patients.filter(isHighRiskPatient).length;
     const stable = total - critical;
     return { total, critical, stable };
-  }, [patients, latestRecordByPatient]);
+  }, [patients, isHighRiskPatient]);
+
+  const reminders = useMemo(
+    () => evaluateClinicalReminders(patients, guestRecords),
+    [patients, guestRecords]
+  );
+
+  const remindersByPatient = useMemo(() => {
+    const map = new Map<string, ClinicalReminder>();
+    for (const r of reminders) {
+      if (!map.has(r.patientId)) {
+        map.set(r.patientId, r);
+      }
+    }
+    return map;
+  }, [reminders]);
 
   const fetchData = useCallback(async () => {
     try {
@@ -161,11 +191,11 @@ export default function Dashboard() {
             <View style={styles.profileAvatarContainer}>
               <Image source={require('../../assets/images/camila_avatar.jpg')} style={styles.profileAvatar} />
             </View>
-            <View style={{ flex: 1, paddingRight: 10, justifyContent: 'center', marginLeft: 15 }}>
+            <View style={{ flex: 1, paddingRight: 10, justifyContent: 'center', marginLeft: 12 }}>
               <Animated.View style={{ transform: [{ translateX: glitchX }], opacity: glitchOpacity }}>
-                <Text style={styles.mainTitle} adjustsFontSizeToFit={true} numberOfLines={1}>[ MEOW CLUB NÚCLEO //_ ]</Text>
+                <Text style={styles.mainTitle} adjustsFontSizeToFit={true} numberOfLines={1}>[ MEOW CLUB // NÚCLEO ]</Text>
               </Animated.View>
-              <Text style={styles.subTitle}>&gt; CREADO POR CAMILA OLIVARES ARCE</Text>
+              <Text style={styles.subTitle} numberOfLines={1}>&gt; CLÍNICA NUTRICIONAL MINSAL · CAMILA OLIVARES 🐱</Text>
             </View>
             <View style={styles.headerActions}>
               <TouchableOpacity 
@@ -239,11 +269,88 @@ export default function Dashboard() {
           </View>
 
           <View style={styles.statsRow}>
-            <StatItem label="GHOULS" value={stats.total} color={COLORS.orange} />
-            <StatItem label="ALTO RIESGO" value={stats.critical} color={COLORS.crimson} />
-            <StatItem label="SALUDABLES" value={stats.stable} color={COLORS.neon} />
+            <StatItem
+              label="PACIENTES"
+              value={stats.total}
+              color={COLORS.orange}
+              active={riskFilter === 'all'}
+              onPress={() => {
+                safeSelection();
+                setRiskFilter('all');
+                setActiveView('directorio');
+              }}
+            />
+            <StatItem
+              label="ALTO RIESGO"
+              value={stats.critical}
+              color={COLORS.crimson}
+              active={riskFilter === 'critical'}
+              onPress={() => {
+                safeSelection();
+                setRiskFilter(riskFilter === 'critical' ? 'all' : 'critical');
+                setActiveView('directorio');
+              }}
+            />
+            <StatItem
+              label="ESTABLES"
+              value={stats.stable}
+              color={COLORS.neon}
+              active={riskFilter === 'stable'}
+              onPress={() => {
+                safeSelection();
+                setRiskFilter(riskFilter === 'stable' ? 'all' : 'stable');
+                setActiveView('directorio');
+              }}
+            />
           </View>
         </View>
+
+        {/* CLINICAL REMINDERS & ALERTS BANNER */}
+        {reminders.length > 0 && (
+          <View style={styles.alertsPanel}>
+            <TouchableOpacity
+              style={styles.alertsHeader}
+              activeOpacity={0.8}
+              onPress={() => {
+                safeSelection();
+                setAlertsExpanded((v) => !v);
+              }}
+            >
+              <View style={{ flexDirection: 'row', alignItems: 'center', gap: 8, flex: 1 }}>
+                <Ionicons name="alert-circle" size={16} color={reminders.some((r) => r.severity === 'danger') ? COLORS.crimson : COLORS.gold} />
+                <Text style={styles.alertsTitle} numberOfLines={1}>
+                  ALERTAS CLÍNICAS ({reminders.length}) · {reminders.filter((r) => r.severity === 'danger').length} KDIGO/PSCV · {reminders.filter((r) => r.kind === 'overdue').length} &gt;30D
+                </Text>
+              </View>
+              <Ionicons name={alertsExpanded ? 'chevron-up' : 'chevron-down'} size={16} color={COLORS.muted} />
+            </TouchableOpacity>
+            {alertsExpanded && (
+              <View style={styles.alertsList}>
+                {reminders.slice(0, 6).map((rem) => {
+                  const clr = rem.severity === 'danger' ? COLORS.crimson : COLORS.gold;
+                  return (
+                    <TouchableOpacity
+                      key={rem.id}
+                      style={[styles.alertItem, { borderLeftColor: clr }]}
+                      onPress={() => {
+                        safeSelection();
+                        router.push(`/(app)/patient/${rem.patientId}`);
+                      }}
+                    >
+                      <View style={{ flex: 1 }}>
+                        <Text style={styles.alertName} numberOfLines={1}>{rem.patientName}</Text>
+                        <Text style={styles.alertDetail} numberOfLines={1}>{rem.detail}</Text>
+                      </View>
+                      <View style={[styles.alertTag, { borderColor: clr }]}>
+                        <Text style={[styles.alertTagTxt, { color: clr }]}>{rem.title}</Text>
+                      </View>
+                    </TouchableOpacity>
+                  );
+                })}
+              </View>
+            )}
+          </View>
+        )}
 
         {/* PILL TAB SELECTOR */}
         <View style={styles.tabSelectorContainer}>
@@ -253,14 +360,14 @@ export default function Dashboard() {
               onPress={() => { safeSelection(); setActiveView('directorio'); }}
             >
               <Ionicons name="people" size={16} color={activeView === 'directorio' ? COLORS.white : COLORS.dim} />
-              <Text style={[styles.pillText, activeView === 'directorio' && styles.activePillText]}>SUJETOS</Text>
+              <Text style={[styles.pillText, activeView === 'directorio' && styles.activePillText]}>DIRECTORIO</Text>
             </TouchableOpacity>
             <TouchableOpacity 
               style={[styles.pill, activeView === 'historial' && styles.activePill]} 
               onPress={() => { safeSelection(); setActiveView('historial'); }}
             >
               <Ionicons name="time" size={16} color={activeView === 'historial' ? COLORS.white : COLORS.dim} />
-              <Text style={[styles.pillText, activeView === 'historial' && styles.activePillText]}>AUTOPSIAS</Text>
+              <Text style={[styles.pillText, activeView === 'historial' && styles.activePillText]}>EVALUACIONES</Text>
             </TouchableOpacity>
           </View>
         </View>
@@ -268,12 +375,22 @@ export default function Dashboard() {
         {/* GLASS SEARCH CONSOLE */}
         <View style={styles.searchConsole}>
           <CyberInput
-            label="INTERFAZ DE BÚSQUEDA"
+            label="BUSCAR PACIENTE O EVALUACIÓN"
             value={search}
             onChangeText={setSearch}
-            placeholder={activeView === 'directorio' ? "BUSCAR POR NOMBRE..." : "FILTRAR HISTORIAL..."}
+            placeholder={activeView === 'directorio' ? "Nombre, RUT, comuna o previsión..." : "Filtrar evaluaciones..."}
             color={COLORS.purple}
           />
+          {activeView === 'directorio' && riskFilter !== 'all' && (
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginTop: 4, paddingHorizontal: 4 }}>
+              <Text style={{ color: riskFilter === 'critical' ? COLORS.crimson : COLORS.neon, fontSize: 11, fontWeight: '900' }}>
+                FILTRO ACTIVO: {riskFilter === 'critical' ? 'ALTO RIESGO' : 'ESTABLES'} ({filteredPatients.length})
+              </Text>
+              <TouchableOpacity onPress={() => { safeSelection(); setRiskFilter('all'); }}>
+                <Text style={{ color: COLORS.sky, fontSize: 11, fontWeight: '900' }}>VER TODOS</Text>
+              </TouchableOpacity>
+            </View>
+          )}
         </View>
 
         {loading && !refreshing ? (
@@ -286,7 +403,14 @@ export default function Dashboard() {
             data={activeView === 'directorio' ? filteredPatients : records}
             renderItem={({ item, index }) => 
               activeView === 'directorio' 
-                ? <DirectoryItem item={item} index={index} latestBmi={item.id ? latestRecordByPatient.get(item.id)?.bmi : undefined} />
+                ? (
+                  <DirectoryItem
+                    item={item}
+                    index={index}
+                    latestRecord={item.id ? latestRecordByPatient.get(item.id) : undefined}
+                    reminder={item.id ? remindersByPatient.get(item.id) : undefined}
+                  />
+                )
                 : <HistoryItem item={item} index={index} />
             }
             keyExtractor={(item) => item.id!}
@@ -296,31 +420,31 @@ export default function Dashboard() {
             }
             ListEmptyComponent={
               <View style={styles.empty}>
-                <Ionicons name="skull-outline" size={70} color={COLORS.crimson} />
-                <Text style={[styles.emptyText, { color: COLORS.crimson, fontFamily: FONTS.horror, fontSize: 24 }]}>SIN CARNE FRESCA</Text>
-                <Text style={styles.emptyText}>[!] ESPERANDO SUJETOS PARA DISECCIÓN...</Text>
+                <Ionicons name="skull-outline" size={56} color={COLORS.crimson} />
+                <Text style={[styles.emptyText, { color: COLORS.crimson, fontFamily: FONTS.horror, fontSize: 22 }]}>
+                  {riskFilter !== 'all' ? 'SIN PACIENTES EN ESTE FILTRO 🐱' : 'MEOW CLUB · SIN REGISTROS 🐱💀'}
+                </Text>
+                <Text style={styles.emptyText}>
+                  {riskFilter !== 'all'
+                    ? 'Toca VER TODOS para volver al directorio completo'
+                    : 'Presiona + para ingresar tu primer paciente'}
+                </Text>
+                {riskFilter !== 'all' && (
+                  <TouchableOpacity
+                    onPress={() => setRiskFilter('all')}
+                    style={{ marginTop: 10, borderWidth: 1, borderColor: COLORS.neon, paddingHorizontal: 14, paddingVertical: 8, borderRadius: 8 }}
+                  >
+                    <Text style={{ color: COLORS.neon, fontWeight: '900', fontSize: 12 }}>VER TODOS</Text>
+                  </TouchableOpacity>
+                )}
               </View>
             }
           />
         )}
 
-        <PulsingFab onPress={() => { safeImpact(HapticStyle.Heavy); router.push('/(app)/patient/new'); }} />
-        
-        {/* BOTTOM NAV BAR */}
-        <View style={[styles.bottomNav, { paddingBottom: Math.max(insets.bottom, 15) }]}>
-          <TouchableOpacity style={styles.navItem} onPress={() => { safeSelection(); router.push('/(app)/calculator'); }}>
-            <Ionicons name="skull" size={24} color={COLORS.orange} />
-            <Text style={[styles.navText, { color: COLORS.orange }]}>HUB</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.navItem} onPress={() => { safeSelection(); router.push('/(app)/ai-chat'); }}>
-            <Ionicons name="hardware-chip" size={24} color={COLORS.dim} />
-            <Text style={styles.navText}>IA NÚCLEO</Text>
-          </TouchableOpacity>
-          <TouchableOpacity style={styles.navItem} onPress={() => { safeSelection(); router.push('/(app)/calculator'); }}>
-            <Ionicons name="calculator" size={24} color={COLORS.dim} />
-            <Text style={styles.navText}>CALCULADORA</Text>
-          </TouchableOpacity>
-        </View>
+        <PulsingFab bottomOffset={80 + Math.max(insets.bottom, 10)} onPress={() => { safeImpact(HapticStyle.Heavy); router.push('/(app)/patient/new'); }} />
+
+        <AppBottomNav active="dashboard" />
 
         {/* SYSTEM & BACKUP MODAL */}
         <Modal
@@ -461,7 +585,7 @@ export default function Dashboard() {
 }
 
 // ATOMIC COMPONENTS
-function PulsingFab({ onPress }: { onPress: () => void }) {
+function PulsingFab({ onPress, bottomOffset }: { onPress: () => void; bottomOffset?: number }) {
   const pulseScale = React.useRef(new Animated.Value(1)).current;
   const pulseOpacity = React.useRef(new Animated.Value(0.8)).current;
   const spin = React.useRef(new Animated.Value(0)).current;
@@ -505,7 +629,7 @@ function PulsingFab({ onPress }: { onPress: () => void }) {
   });
 
   return (
-    <View style={styles.fabContainer}>
+    <View style={[styles.fabContainer, bottomOffset != null && { bottom: bottomOffset }]}>
       <Animated.View style={[styles.fabGlow, { transform: [{ scale: pulseScale }], opacity: pulseOpacity, borderRadius: 10, backgroundColor: 'rgba(255, 0, 60, 0.2)' }]} />
       <TouchableOpacity onPress={onPress}>
         <Animated.View style={[styles.fab, { borderRadius: 15, borderWidth: 1, borderColor: COLORS.crimson, overflow: 'hidden' }]}>
@@ -517,51 +641,111 @@ function PulsingFab({ onPress }: { onPress: () => void }) {
     </View>
   );
 }
-function StatItem({ label, value, color }: { label: string, value: number | string, color: string }) {
-  // Glow requires native driver false or we can just ignore animating it to avoid crashes
+function StatItem({
+  label,
+  value,
+  color,
+  active,
+  onPress,
+}: {
+  label: string;
+  value: number | string;
+  color: string;
+  active?: boolean;
+  onPress?: () => void;
+}) {
   return (
-    <View style={[styles.statBox, { borderLeftColor: color, shadowRadius: 10, elevation: 5 }]}>
+    <TouchableOpacity
+      activeOpacity={0.8}
+      onPress={onPress}
+      style={[
+        styles.statBox,
+        { borderLeftColor: color, shadowRadius: 10, elevation: 5 },
+        active && { borderColor: color, backgroundColor: 'rgba(255,255,255,0.06)' },
+      ]}
+    >
       <LinearGradient colors={['rgba(255,255,255,0.08)', 'rgba(0,0,0,0.5)']} style={StyleSheet.absoluteFill} />
       <Text style={styles.statLabel}>{label}</Text>
       <Text style={[styles.statValue, { color }]}>{value}</Text>
-    </View>
+    </TouchableOpacity>
   );
 }
 
-function DirectoryItem({ item, index, latestBmi }: { item: Patient; index: number; latestBmi?: number }) {
+function DirectoryItem({
+  item,
+  index,
+  latestRecord,
+  reminder,
+}: {
+  item: Patient;
+  index: number;
+  latestRecord?: any;
+  reminder?: ClinicalReminder;
+}) {
+  const latestBmi = latestRecord?.bmi;
+  let accentColor = COLORS.dim;
+  if (typeof latestBmi === 'number') {
+    if (latestBmi < 18.5 || latestBmi >= 30 || (item.age >= 65 && (latestBmi < 23 || latestBmi >= 32))) {
+      accentColor = COLORS.crimson;
+    } else if (latestBmi >= 25) {
+      accentColor = COLORS.gold;
+    } else {
+      accentColor = COLORS.neon;
+    }
+  }
+  const sexLabel = item.sex === 'M' ? '♂ M' : item.sex === 'F' ? '♀ F' : '--';
+  const remChipLabel =
+    reminder?.kind === 'kdigo'
+      ? 'KDIGO'
+      : reminder?.kind === 'pscv'
+        ? 'PSCV'
+        : reminder?.kind === 'overdue'
+          ? `>${reminder.daysSince ?? 30}d`
+          : reminder?.kind === 'no_record'
+            ? 'SIN CTRL'
+            : null;
+  const remChipColor = reminder?.severity === 'danger' ? COLORS.crimson : COLORS.gold;
+
   return (
     <Animated.View>
       <TouchableOpacity onPress={() => { safeSelection(); router.push(`/(app)/patient/${item.id}`); }}>
-        <View style={[styles.fileCard]}>
+        <View style={[styles.fileCard, { borderLeftColor: accentColor }]}>
         <View style={styles.cardHeader}>
-          <Text style={styles.cardIdText}>ID // {item.id?.substring(0, 8).toUpperCase() || 'UNKNOWN'}</Text>
-          <View style={[styles.statusDot, { backgroundColor: COLORS.neon }]} />
+          <Text style={styles.cardIdText}>
+            ID // {item.id?.substring(0, 8).toUpperCase() || 'UNKNOWN'}{item.rut ? ` · ${item.rut}` : ''}
+          </Text>
+          <View style={[styles.statusDot, { backgroundColor: accentColor }]} />
         </View>
 
         <View style={styles.cardBody}>
-          <View style={[styles.fileAvatar, { borderColor: COLORS.neon, shadowColor: COLORS.neon, shadowOpacity: 0.5, shadowRadius: 5 }]}>
-            <Text style={styles.avatarLetter}>{(item.full_name?.[0] || '?').toUpperCase()}</Text>
+          <View style={[styles.fileAvatar, { borderColor: accentColor, shadowColor: accentColor, shadowOpacity: 0.45, shadowRadius: 5 }]}>
+            <Text style={[styles.avatarLetter, { color: accentColor }]}>{(item.full_name?.[0] || '?').toUpperCase()}</Text>
           </View>
           <View style={{ flex: 1, paddingLeft: 10 }}>
-            <Text style={styles.fileName}>{(item.full_name || 'SUJETO').toUpperCase()}</Text>
-            <View style={styles.badgesRow}>
+            <Text style={styles.fileName} numberOfLines={1}>{(item.full_name || 'SUJETO').toUpperCase()}</Text>
+            <View style={[styles.badgesRow, { flexWrap: 'wrap' }]}>
               <View style={styles.hudBadge}>
                 <Text style={styles.hudBadgeText}>{item.insurance || 'FONASA'}</Text>
               </View>
               <View style={styles.hudBadge}>
-                <Text style={styles.hudBadgeText}>{item.sex === 'M' ? 'XY' : item.sex === 'F' ? 'XX' : '--'}</Text>
+                <Text style={styles.hudBadgeText}>{sexLabel}</Text>
               </View>
               <View style={styles.hudBadge}>
-                <Text style={styles.hudBadgeText}>{item.age != null && item.age > 0 ? `${item.age} AÑ` : '--'}</Text>
+                <Text style={styles.hudBadgeText}>{item.age != null && item.age > 0 ? `${item.age} años` : '--'}</Text>
               </View>
               {latestBmi != null && (
-                <View style={[styles.hudBadge, { borderColor: COLORS.crimson }]}>
-                  <Text style={[styles.hudBadgeText, { color: COLORS.neon }]}>IMC {latestBmi}</Text>
+                <View style={[styles.hudBadge, { borderColor: accentColor }]}>
+                  <Text style={[styles.hudBadgeText, { color: accentColor }]}>IMC {latestBmi}</Text>
+                </View>
+              )}
+              {remChipLabel && (
+                <View style={[styles.hudBadge, { borderColor: remChipColor, backgroundColor: 'rgba(255,0,60,0.08)' }]}>
+                  <Text style={[styles.hudBadgeText, { color: remChipColor, fontWeight: '900' }]}>{remChipLabel}</Text>
                 </View>
               )}
             </View>
           </View>
-          <Ionicons name="scan-outline" size={26} color={COLORS.neon} />
+          <Ionicons name="chevron-forward" size={22} color={accentColor} />
         </View>
         </View>
       </TouchableOpacity>
@@ -651,7 +835,7 @@ const styles = StyleSheet.create({
     color: COLORS.purple, 
     fontSize: 9, 
     fontWeight: '900', 
-    letterSpacing: 3, 
+    letterSpacing: 1.4, 
     marginTop: 2,
     textTransform: 'uppercase'
   },
@@ -678,6 +862,55 @@ const styles = StyleSheet.create({
   },
   statLabel: { fontSize: 9, color: COLORS.muted, fontWeight: 'bold', letterSpacing: 1 },
   statValue: { fontSize: 20, fontWeight: '900', color: COLORS.white, fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace' },
+
+  alertsPanel: {
+    marginHorizontal: 15,
+    marginBottom: 10,
+    backgroundColor: 'rgba(15, 10, 18, 0.92)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 0, 60, 0.4)',
+    borderRadius: 10,
+    overflow: 'hidden',
+  },
+  alertsHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 12,
+    paddingVertical: 9,
+  },
+  alertsTitle: {
+    color: COLORS.bone,
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+    flexShrink: 1,
+  },
+  alertsList: {
+    borderTopWidth: 1,
+    borderTopColor: 'rgba(255,255,255,0.08)',
+    padding: 8,
+    gap: 6,
+  },
+  alertItem: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    backgroundColor: 'rgba(0,0,0,0.55)',
+    borderLeftWidth: 3,
+    borderRadius: 6,
+    paddingHorizontal: 10,
+    paddingVertical: 7,
+  },
+  alertName: { color: COLORS.white, fontSize: 11.5, fontWeight: '900' },
+  alertDetail: { color: COLORS.muted, fontSize: 9.5, marginTop: 1 },
+  alertTag: {
+    borderWidth: 1,
+    borderRadius: 5,
+    paddingHorizontal: 6,
+    paddingVertical: 3,
+  },
+  alertTagTxt: { fontSize: 8.5, fontWeight: '900' },
   
   tabSelectorContainer: { paddingHorizontal: 15, marginBottom: 15 },
   pillSelector: { 
@@ -723,7 +956,7 @@ const styles = StyleSheet.create({
   },
   searchInput: { flex: 1, color: COLORS.white, fontSize: 13, fontWeight: 'bold', letterSpacing: 1 },
   
-  list: { paddingBottom: 180, paddingHorizontal: 15 },
+  list: { paddingBottom: 96, paddingHorizontal: 15 },
   fileCard: { 
     flexDirection: 'column', 
     alignItems: 'center', 
@@ -822,8 +1055,8 @@ const styles = StyleSheet.create({
   emptyText: { color: COLORS.muted, fontFamily: FONTS.space, fontSize: 13, letterSpacing: 2, textAlign: 'center' },
   fabContainer: {
     position: 'absolute', 
-    bottom: 110, 
-    right: 30, 
+    bottom: 88, 
+    right: 22, 
     width: 64, 
     height: 64,
     justifyContent: 'center',

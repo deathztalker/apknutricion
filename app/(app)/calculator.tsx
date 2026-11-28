@@ -9,6 +9,7 @@ import {
   Platform,
   KeyboardAvoidingView,
   useWindowDimensions,
+  Alert,
 } from 'react-native';
 
 import { COLORS, FONTS } from '../../constants/theme';
@@ -19,6 +20,8 @@ import Svg, { Line } from 'react-native-svg';
 import { LinearGradient } from 'expo-linear-gradient';
 import NeuralBackground from '../../components/NeuralBackground';
 import TerminalBackground from '../../components/TerminalBackground';
+import { ScreenHeader } from '../../components/ui/ScreenHeader';
+import { AppBottomNav } from '../../components/ui/AppBottomNav';
 import { useCalculatorCore } from '../../hooks/useCalculatorCore';
 import { safeImpact, safeSelection, HapticStyle } from '../../lib/haptics';
 
@@ -134,14 +137,27 @@ const SynapticNode = ({
 };
 
 export default function Calculator() {
-  const { patientId } = useLocalSearchParams<{ patientId: string }>();
+  const { patientId, tab, hub } = useLocalSearchParams<{ patientId?: string; tab?: string; hub?: string }>();
   const core = useCalculatorCore(patientId);
   const { activeTab, setActiveTab } = core;
 
-  const [isHubView, setIsHubView] = React.useState(true);
+  const [isHubView, setIsHubView] = React.useState(hub === '1');
   const insets = useSafeAreaInsets();
   const { width, height } = useWindowDimensions();
-  const containerHeight = height * 0.78;
+  const containerHeight = Math.min(height * 0.72, 560);
+
+  useEffect(() => {
+    if (tab && (TABS as readonly string[]).includes(tab)) {
+      setActiveTab(tab as (typeof TABS)[number]);
+      setIsHubView(false);
+    }
+  }, [tab]);
+
+  useEffect(() => {
+    if (hub === '1') {
+      setIsHubView(true);
+    }
+  }, [hub]);
 
   const activeTabRef = useRef(activeTab);
   activeTabRef.current = activeTab;
@@ -179,8 +195,8 @@ export default function Calculator() {
             <Text style={{ fontFamily: FONTS.horror, color: COLORS.neon, fontSize: 24, letterSpacing: 2 }}>
               RED SINÁPTICA
             </Text>
-            <Text style={{ color: COLORS.dim, fontSize: 10, letterSpacing: 2, marginTop: 2 }}>
-              SELECCIONA UN NODO PARA INYECTAR DATOS
+            <Text style={{ color: COLORS.muted, fontSize: 10, letterSpacing: 1.5, marginTop: 2 }}>
+              MEOW CLUB · RED SINÁPTICA 🐱💀
             </Text>
             <TouchableOpacity
               style={styles.hubTablesBtn}
@@ -209,7 +225,7 @@ export default function Calculator() {
                 containerHeight={containerHeight}
                 onPress={() => {
                   safeImpact(HapticStyle.Heavy);
-                  if (node.id === 'centro') router.push('/(app)/dashboard');
+                  if (node.id === 'centro') router.replace('/(app)/dashboard');
                   else if (node.id === 'ai') router.push('/(app)/ai-chat');
                   else {
                     setActiveTab(node.id as any);
@@ -219,53 +235,115 @@ export default function Calculator() {
               />
             ))}
           </View>
+          <TouchableOpacity
+            style={styles.hubExitBtn}
+            onPress={() => {
+              safeSelection();
+              setIsHubView(false);
+            }}
+          >
+            <Ionicons name="calculator" size={14} color={COLORS.neon} />
+            <Text style={styles.hubExitTxt}>VISTA CALCULADORA</Text>
+          </TouchableOpacity>
         </View>
       </NeuralBackground>
     );
   }
 
+  const hasGuestInputs = Boolean(!patientId && (core.form?.weight_kg || core.form?.height_cm));
+  const tabCompletion: Record<string, boolean> = {
+    scanner: Boolean(core.form?.weight_kg && core.form?.height_cm),
+    anamnesis: Boolean((core.form?.pathologies?.length ?? 0) > 0 || (core.form?.allergies?.length ?? 0) > 0 || core.form?.observations),
+    macros: Boolean(core.results?.macros),
+    sports: Boolean(core.form?.fold_triceps || core.form?.fold_subscapular || core.form?.fold_supraspinal),
+    clinical: Boolean(core.form?.creatinine || core.form?.grip_strength_kg || core.form?.mna_score != null || core.form?.vgs_status),
+    ai: Boolean(core.aiAnalysis),
+  };
+
+  const handleResetCalculation = () => {
+    Alert.alert('NUEVO CÁLCULO', '¿Limpiar los datos actuales para iniciar una nueva evaluación?', [
+      { text: 'Cancelar', style: 'cancel' },
+      {
+        text: 'Limpiar',
+        style: 'destructive',
+        onPress: () => {
+          safeSelection();
+          core.setForm({
+            weight_kg: '', height_cm: '', waist_cm: '', systolic_bp: '', diastolic_bp: '',
+            activity_factor: '1.2', macro_prot_pct: '20', macro_cho_pct: '50', macro_fat_pct: '30',
+            fold_triceps: '', fold_subscapular: '', fold_supraspinal: '', fold_abdominal: '', fold_calf: '',
+            diameter_humerus: '', diameter_femur: '', perimeter_arm: '', perimeter_calf: '',
+            creatinine: '', knee_height_cm: '', usual_weight_kg: '', weight_loss_weeks: '',
+            med_dose: '', med_conc: '', observations: '',
+            diet_type: 'Omnívora', liquid_intake: '1 a 2 Litros', digestion_status: 'Normal',
+            pathologies: [], allergies: [], grip_strength_kg: '', calf_circumference_cm: '',
+            mna_score: undefined, vgs_status: undefined, professional_indications: '',
+          });
+          core.setPatient({ full_name: '', age: 0, sex: 'M', insurance: 'FONASA' });
+          core.setAiAnalysis(null);
+        },
+      },
+    ]);
+  };
+
   return (
     <TerminalBackground>
       <View style={{ flex: 1 }} {...panResponder.panHandlers}>
-        <View
-          style={{
-            flexDirection: 'row',
-            alignItems: 'center',
-            padding: 15,
-            paddingTop: Math.max(insets.top, 20) + 12,
-            backgroundColor: 'rgba(5,5,10,0.85)',
-            borderBottomWidth: 1,
-            borderBottomColor: COLORS.orange,
-            zIndex: 10,
-          }}
-        >
-          <TouchableOpacity
-            onPress={() => {
-              safeSelection();
-              setIsHubView(true);
-            }}
-            style={{ flexDirection: 'row', alignItems: 'center', gap: 5 }}
-          >
-            <Ionicons name="git-network" size={24} color={COLORS.orange} />
-            <Text style={{ color: COLORS.orange, fontWeight: '900', letterSpacing: 1 }}>VOLVER AL NÚCLEO</Text>
-          </TouchableOpacity>
-          <View style={{ flex: 1, alignItems: 'flex-end' }}>
-            <Text style={{ color: COLORS.white, fontWeight: 'bold', fontSize: 12, letterSpacing: 2 }}>
-              {NODES.find((n) => n.id === activeTab)?.label || 'BIBLIOTECA'}
+        <ScreenHeader
+          title={activeTab === 'tables' ? 'BIBLIOTECA CLÍNICA' : 'EVALUADOR CLÍNICO'}
+          subtitle={NODES.find((n) => n.id === activeTab)?.label || 'MINSAL 2026'}
+          icon={activeTab === 'tables' ? 'book' : 'calculator'}
+          accentColor={activeTab === 'tables' ? COLORS.gold : COLORS.neon}
+          showBack={Boolean(patientId)}
+          rightElement={
+            <View style={{ flexDirection: 'row', gap: 6 }}>
+              {hasGuestInputs && (
+                <TouchableOpacity onPress={handleResetCalculation} style={[styles.hubToggleBtn, { borderColor: COLORS.crimson, backgroundColor: 'rgba(255,0,60,0.12)' }]}>
+                  <Ionicons name="refresh" size={14} color={COLORS.crimson} />
+                  <Text style={[styles.hubToggleTxt, { color: COLORS.crimson }]}>NUEVO</Text>
+                </TouchableOpacity>
+              )}
+              <TouchableOpacity
+                onPress={() => {
+                  safeSelection();
+                  setIsHubView(true);
+                }}
+                style={styles.hubToggleBtn}
+              >
+                <Ionicons name="git-network" size={15} color={COLORS.orange} />
+                <Text style={styles.hubToggleTxt}>HUB</Text>
+              </TouchableOpacity>
+            </View>
+          }
+        />
+
+        {Boolean(patientId) && (
+          <View style={styles.patientBanner}>
+            <Ionicons name="people" size={14} color={COLORS.neon} />
+            <Text style={styles.patientBannerName} numberOfLines={1}>
+              {core.patient?.full_name || 'PACIENTE ACTIVO'}
+            </Text>
+            <Text style={styles.patientBannerMeta} numberOfLines={1}>
+              {[
+                core.form?.weight_kg ? `${core.form.weight_kg} kg` : null,
+                core.form?.height_cm ? `${core.form.height_cm} cm` : null,
+                core.patient?.age ? `${core.patient.age} años` : null,
+              ]
+                .filter(Boolean)
+                .join(' · ')}
             </Text>
           </View>
-        </View>
+        )}
 
         <KeyboardAvoidingView style={styles.container} behavior={Platform.OS === 'ios' ? 'padding' : undefined}>
           <View style={styles.tabContainer}>
             <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.tabScroll}>
-              <TabItem id="centro" label="CENTRO" icon="apps" active={activeTab} onPress={() => router.push('/(app)/dashboard')} color={COLORS.orange} />
-              <TabItem id="scanner" label="ESCANER" icon="scan" active={activeTab} onPress={setActiveTab} color={COLORS.crimson} />
-              <TabItem id="anamnesis" label="ANAMNESIS" icon="list" active={activeTab} onPress={setActiveTab} color={COLORS.sky} />
-              <TabItem id="macros" label="MACROS" icon="pie-chart" active={activeTab} onPress={setActiveTab} color={COLORS.pink} />
-              <TabItem id="sports" label="DEPORTIVA" icon="fitness" active={activeTab} onPress={setActiveTab} color={COLORS.poison} />
-              <TabItem id="clinical" label="CLÍNICA" icon="medkit" active={activeTab} onPress={setActiveTab} color={COLORS.purple} />
-              <TabItem id="ai" label="NEURAL IA" icon="hardware-chip" active={activeTab} onPress={setActiveTab} color={COLORS.crimson} />
+              <TabItem id="scanner" label="ESCANER" icon="scan" active={activeTab} onPress={setActiveTab} color={COLORS.crimson} hasData={tabCompletion.scanner} />
+              <TabItem id="anamnesis" label="ANAMNESIS" icon="list" active={activeTab} onPress={setActiveTab} color={COLORS.sky} hasData={tabCompletion.anamnesis} />
+              <TabItem id="macros" label="MACROS" icon="pie-chart" active={activeTab} onPress={setActiveTab} color={COLORS.pink} hasData={tabCompletion.macros} />
+              <TabItem id="sports" label="DEPORTIVA" icon="fitness" active={activeTab} onPress={setActiveTab} color={COLORS.poison} hasData={tabCompletion.sports} />
+              <TabItem id="clinical" label="CLÍNICA" icon="medkit" active={activeTab} onPress={setActiveTab} color={COLORS.purple} hasData={tabCompletion.clinical} />
+              <TabItem id="ai" label="NEURAL IA" icon="hardware-chip" active={activeTab} onPress={setActiveTab} color={COLORS.crimson} hasData={tabCompletion.ai} />
               <TabItem id="history" label="HISTORIAL" icon="server" active={activeTab} onPress={setActiveTab} color={COLORS.gold} />
               <TabItem id="tables" label="BIBLIOTECA" icon="grid" active={activeTab} onPress={setActiveTab} color={COLORS.bone} />
             </ScrollView>
@@ -328,20 +406,23 @@ export default function Calculator() {
             )}
           </ScrollView>
         </KeyboardAvoidingView>
+
+        {!patientId && <AppBottomNav active={activeTab === 'tables' ? 'tables' : 'calculator'} />}
       </View>
     </TerminalBackground>
   );
 }
 
-function TabItem({ id, label, icon, active, onPress, color }: any) {
+function TabItem({ id, label, icon, active, onPress, color, hasData }: any) {
   const isActive = active === id;
   return (
     <TouchableOpacity
       style={[styles.tab, isActive && { borderBottomColor: color, backgroundColor: 'rgba(255,255,255,0.1)' }]}
       onPress={() => onPress(id)}
     >
-      <Ionicons name={icon as any} size={20} color={isActive ? color : COLORS.dim} />
+      <Ionicons name={icon as any} size={18} color={isActive ? color : COLORS.muted} />
       <Text style={[styles.tabText, isActive && { color, fontWeight: '900' }]}>{label}</Text>
+      {hasData && <View style={{ width: 6, height: 6, borderRadius: 3, backgroundColor: color }} />}
     </TouchableOpacity>
   );
 }
@@ -400,4 +481,51 @@ const styles = StyleSheet.create({
     backgroundColor: 'rgba(0,0,0,0.75)',
   },
   hubTablesTxt: { color: COLORS.bone, fontSize: 10, fontWeight: '800', letterSpacing: 1 },
+  hubToggleBtn: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 5,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    borderRadius: 8,
+    borderWidth: 1,
+    borderColor: COLORS.orange,
+    backgroundColor: 'rgba(255, 107, 0, 0.12)',
+  },
+  hubToggleTxt: { color: COLORS.orange, fontSize: 10, fontWeight: '900', letterSpacing: 1 },
+  hubExitBtn: {
+    marginTop: 8,
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    borderRadius: 999,
+    borderWidth: 1,
+    borderColor: COLORS.neon,
+    backgroundColor: 'rgba(0, 255, 159, 0.1)',
+  },
+  hubExitTxt: { color: COLORS.neon, fontSize: 11, fontWeight: '900', letterSpacing: 1 },
+  patientBanner: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    paddingHorizontal: 16,
+    paddingVertical: 8,
+    backgroundColor: 'rgba(0, 255, 159, 0.08)',
+    borderBottomWidth: 1,
+    borderBottomColor: 'rgba(0, 255, 159, 0.25)',
+  },
+  patientBannerName: {
+    flex: 1,
+    color: COLORS.neon,
+    fontSize: 12,
+    fontWeight: '900',
+    letterSpacing: 0.6,
+  },
+  patientBannerMeta: {
+    color: COLORS.bone,
+    fontSize: 10,
+    fontFamily: FONTS.space,
+  },
 });

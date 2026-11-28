@@ -1,29 +1,33 @@
 import React, { useState } from 'react';
-import { View, Text, TouchableOpacity, StyleSheet, ScrollView } from 'react-native';
+import { View, Text, TouchableOpacity, StyleSheet } from 'react-native';
 import { COLORS, FONTS } from '../../constants/theme';
 import { SectionHeader } from '../ui/LayoutComponents';
+import { safeSelection } from '../../lib/haptics';
 
 export default function TablesTab() {
-  const [libTab, setLibTab] = useState<'antro' | 'diet' | 'formulas'>('antro');
+  const [libTab, setLibTab] = useState<'antro' | 'diet' | 'labs' | 'formulas'>('antro');
 
   return (
     <View style={styles.section}>
       <SectionHeader title="BIBLIOTECA CLÍNICA" icon="library" color={COLORS.bone} />
       
       <View style={styles.libTabs}>
-        <TouchableOpacity style={[styles.libTab, libTab === 'antro' && styles.activeLibTab]} onPress={() => setLibTab('antro')}>
-          <Text style={[styles.libTabText, libTab === 'antro' && { color: COLORS.orange }]}>ANTROPOMETRÍA</Text>
+        <TouchableOpacity style={[styles.libTab, libTab === 'antro' && styles.activeLibTab]} onPress={() => { safeSelection(); setLibTab('antro'); }}>
+          <Text style={[styles.libTabText, libTab === 'antro' && { color: COLORS.orange }]} numberOfLines={1} adjustsFontSizeToFit>ANTROPO</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={[styles.libTab, libTab === 'diet' && styles.activeLibTab]} onPress={() => setLibTab('diet')}>
-          <Text style={[styles.libTabText, libTab === 'diet' && { color: COLORS.orange }]}>DIETOTERAPIA</Text>
+        <TouchableOpacity style={[styles.libTab, libTab === 'diet' && styles.activeLibTab]} onPress={() => { safeSelection(); setLibTab('diet'); }}>
+          <Text style={[styles.libTabText, libTab === 'diet' && { color: COLORS.orange }]} numberOfLines={1} adjustsFontSizeToFit>DIETO</Text>
         </TouchableOpacity>
-        <TouchableOpacity style={[styles.libTab, libTab === 'formulas' && styles.activeLibTab]} onPress={() => setLibTab('formulas')}>
-          <Text style={[styles.libTabText, libTab === 'formulas' && { color: COLORS.orange }]}>FÓRMULAS</Text>
+        <TouchableOpacity style={[styles.libTab, libTab === 'labs' && styles.activeLibTab]} onPress={() => { safeSelection(); setLibTab('labs'); }}>
+          <Text style={[styles.libTabText, libTab === 'labs' && { color: COLORS.orange }]} numberOfLines={1} adjustsFontSizeToFit>LABS</Text>
+        </TouchableOpacity>
+        <TouchableOpacity style={[styles.libTab, libTab === 'formulas' && styles.activeLibTab]} onPress={() => { safeSelection(); setLibTab('formulas'); }}>
+          <Text style={[styles.libTabText, libTab === 'formulas' && { color: COLORS.orange }]} numberOfLines={1} adjustsFontSizeToFit>FÓRMULAS</Text>
         </TouchableOpacity>
       </View>
 
       {libTab === 'antro' && (
-        <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
+        <View>
           <View style={styles.tableCard}>
             <Text style={styles.tableTitle}>IMC ADULTO (OMS)</Text>
             <TableRow label="Bajo Peso" value="< 18.5" color={COLORS.sky} />
@@ -50,11 +54,11 @@ export default function TablesTab() {
             <TableRow label="Hombres 90 - 101 cm" value="Riesgo Aumentado (MINSAL)" color={COLORS.gold} />
             <TableRow label="Hombres ≥ 102 cm" value="Riesgo Alto" color={COLORS.red} />
           </View>
-        </ScrollView>
+        </View>
       )}
 
       {libTab === 'diet' && (
-        <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
+        <View>
           <View style={styles.tableCard}>
             <Text style={styles.tableTitle}>REQUERIMIENTOS DE PROTEÍNAS</Text>
             <TableRow label="Adulto Sano" value="0.8 - 1.0 g/kg" color={COLORS.neon} />
@@ -74,11 +78,32 @@ export default function TablesTab() {
             <TableRow label="Agua (Adulto Mayor)" value="30 ml/kg" color={COLORS.sky} />
             <TableRow label="Agua (Insuficiencia Cardíaca)" value="≤ 1.5 - 2 L/día" color={COLORS.red} />
           </View>
-        </ScrollView>
+        </View>
+      )}
+
+      {libTab === 'labs' && (
+        <View>
+          <View style={styles.tableCard}>
+            <Text style={styles.tableTitle}>PERFIL METABÓLICO (MINSAL / ADA)</Text>
+            <TableRow label="Glucosa Ayunas" value="70 - 99 mg/dL (≥126 DM)" color={COLORS.neon} />
+            <TableRow label="HbA1c" value="< 5.7% (<6.5% Prediab)" color={COLORS.neon} />
+            <TableRow label="HOMA-IR" value="< 2.5 (Resistencia ≥2.5)" color={COLORS.sky} />
+            <TableRow label="TSH" value="0.4 - 4.0 uUI/mL" color={COLORS.purple} />
+            <TableRow label="Vitamina D" value="30 - 100 ng/mL" color={COLORS.gold} />
+          </View>
+          <View style={styles.tableCard}>
+            <Text style={styles.tableTitle}>PERFIL LIPÍDICO &amp; RENAL (PSCV / KDIGO)</Text>
+            <TableRow label="Colesterol Total" value="< 200 mg/dL" color={COLORS.neon} />
+            <TableRow label="HDL Hombres / Mujeres" value="≥ 40 / ≥ 50 mg/dL" color={COLORS.sky} />
+            <TableRow label="LDL (Prevención CV)" value="< 100 mg/dL (<70 Alto R.)" color={COLORS.gold} />
+            <TableRow label="Triglicéridos" value="< 150 mg/dL" color={COLORS.orange} />
+            <TableRow label="Ácido Úrico ♂ / ♀" value="≤ 7.0 / ≤ 6.0 mg/dL" color={COLORS.pink} />
+          </View>
+        </View>
       )}
 
       {libTab === 'formulas' && (
-        <ScrollView style={{ flex: 1 }} showsVerticalScrollIndicator={false}>
+        <View>
           <View style={styles.tableCard}>
             <Text style={styles.tableTitle}>ECUACIONES MATEMÁTICAS DEL NÚCLEO</Text>
             <View style={{ gap: 20, marginTop: 10 }}>
@@ -106,7 +131,7 @@ export default function TablesTab() {
               </View>
             </View>
           </View>
-        </ScrollView>
+        </View>
       )}
     </View>
   );

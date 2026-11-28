@@ -10,6 +10,8 @@ import { LinearGradient } from 'expo-linear-gradient';
 import NeuralBackground from '@/components/NeuralBackground';
 import { generateClinicalReport, generateMealPlanReport } from '../../../lib/reports';
 import { calculateAll, formatDate, formatChileanRUT, validateChileanRUT } from '../../../lib/calculations';
+import { extractEvolutionSeries, computeSeriesDelta } from '../../../lib/evolution';
+import { MEAL_SLOTS, INTA_EQUIVALENTS, EquivalentKey, computeSlotTotals } from '../../../lib/mealPresets';
 import CyberButton from '../../../components/CyberButton';
 import { safeImpact, safeSelection, HapticStyle } from '../../../lib/haptics';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
@@ -27,6 +29,7 @@ export default function PatientDossier() {
   const [loading, setLoading] = useState(true);
   const [selectedPlan, setSelectedPlan] = useState<any | null>(null);
   const [selectedRecord, setSelectedRecord] = useState<ClinicalRecord | null>(null);
+  const [chartMetric, setChartMetric] = useState<'weight' | 'waist' | 'fat'>('weight');
 
   const [editVisible, setEditVisible] = useState(false);
   const [savingEdit, setSavingEdit] = useState(false);
@@ -199,7 +202,7 @@ export default function PatientDossier() {
         }
       }
 
-      await generateClinicalReport(patient, chosen, calc, ai, records);
+      await generateClinicalReport(patient, chosen, calc, ai, records, bioRecords[0] || null);
     } catch (error) {
       console.error('PDF Error:', error);
       Alert.alert('FALLO DE EXTRACCIÓN', 'No se pudo generar el dossier PDF.');
@@ -239,36 +242,66 @@ export default function PatientDossier() {
     return isNaN(d.getTime()) ? '--' : d.toLocaleDateString('es-CL', { month: 'short' });
   };
 
-  const weightData = {
-    labels: validWeightRecords.slice(0, 6).reverse().map((r) => formatShortDate(r.record_date)),
-    datasets: [{
-      data: validWeightRecords.length > 0
-        ? validWeightRecords.slice(0, 6).reverse().map((r) => r.weight_kg!)
-        : [0],
-      color: () => COLORS.crimson,
-      strokeWidth: 4
-    }]
+  const evolutionSeries = extractEvolutionSeries(records, 6);
+  const weightDelta = computeSeriesDelta(evolutionSeries.weight);
+  const waistDelta = computeSeriesDelta(evolutionSeries.waist);
+  const fatDelta = computeSeriesDelta(evolutionSeries.fatPercent);
+
+  const activeSeries =
+    chartMetric === 'waist'
+      ? evolutionSeries.waist
+      : chartMetric === 'fat'
+        ? evolutionSeries.fatPercent
+        : evolutionSeries.weight;
+
+  const activeChartColor =
+    chartMetric === 'waist'
+      ? COLORS.sky
+      : chartMetric === 'fat'
+        ? COLORS.poison
+        : COLORS.crimson;
+
+  const activeChartData = {
+    labels: activeSeries.length > 0 ? activeSeries.map((pt) => pt.label) : ['--'],
+    datasets: [
+      {
+        data: activeSeries.length > 0 ? activeSeries.map((pt) => pt.value) : [0],
+        color: () => activeChartColor,
+        strokeWidth: 4,
+      },
+    ],
   };
 
   return (
     <NeuralBackground>
       <ScrollView style={styles.container} showsVerticalScrollIndicator={false}>
         
-        {/* DOSSIER HEADER - ULTRA HD CONTRAST */}
-        <View style={[styles.header, { paddingTop: Math.max(insets.top, 50) + 20 }]}>
+        {/* DOSSIER HEADER - COMPACT CLINICAL CONTRAST */}
+        <View style={[styles.header, { paddingTop: Math.max(insets.top + 48, 64) }]}>
           <LinearGradient
             colors={['rgba(255, 0, 60, 0.2)', 'transparent']}
             style={StyleSheet.absoluteFill}
           />
           <TouchableOpacity 
-            style={{ position: 'absolute', top: Math.max(insets.top, 40) + 15, left: 20, zIndex: 10, flexDirection: 'row', alignItems: 'center' }} 
+            style={{ position: 'absolute', top: Math.max(insets.top + 8, 18), left: 16, zIndex: 10, flexDirection: 'row', alignItems: 'center', gap: 4, paddingVertical: 4, paddingHorizontal: 6 }} 
             onPress={() => router.back()}
           >
-            <Ionicons name="chevron-back" size={24} color={COLORS.crimson} />
-            <Text style={{ color: COLORS.crimson, fontWeight: 'bold', letterSpacing: 1 }}>VOLVER</Text>
+            <Ionicons name="chevron-back" size={22} color={COLORS.crimson} />
+            <Text style={{ color: COLORS.crimson, fontWeight: 'bold', fontSize: 12, letterSpacing: 1 }}>VOLVER</Text>
           </TouchableOpacity>
 
-          <View style={{ position: 'absolute', top: Math.max(insets.top, 40) + 12, right: 20, zIndex: 10, flexDirection: 'row', gap: 10 }}>
+          <View style={{ position: 'absolute', top: Math.max(insets.top + 6, 16), right: 16, zIndex: 10, flexDirection: 'row', gap: 8 }}>
+            <TouchableOpacity
+              style={[styles.headerMiniBtn, { borderColor: COLORS.purple }]}
+              onPress={() =>
+                router.push({
+                  pathname: '/(app)/ai-chat',
+                  params: latest?.id ? { patientId: id, recordId: latest.id } : { patientId: id },
+                })
+              }
+            >
+              <Ionicons name="hardware-chip" size={20} color={COLORS.purple} />
+            </TouchableOpacity>
             <TouchableOpacity style={styles.headerMiniBtn} onPress={openEditModal}>
               <Ionicons name="create-outline" size={20} color={COLORS.sky} />
             </TouchableOpacity>
@@ -282,7 +315,7 @@ export default function PatientDossier() {
               <Text style={styles.avatarLetter}>{(patient?.full_name?.[0] || '?').toUpperCase()}</Text>
             </View>
             <View style={[styles.skullBadge, SHADOWS.crimson]}>
-              <Ionicons name="skull" size={24} color={COLORS.white} />
+              <Ionicons name="skull" size={14} color={COLORS.white} />
             </View>
           </View>
           
@@ -290,13 +323,13 @@ export default function PatientDossier() {
             {(patient?.full_name || 'SUJETO').toUpperCase()}
           </Text>
           <View style={styles.idContainer}>
-            <Text style={styles.idText}>EXPEDIENTE_ID: {id?.toUpperCase()}</Text>
+            <Text style={styles.idText}>MEOW CLUB 🐱 · {patient?.rut ? `RUT ${patient.rut}` : `ID ${id?.toUpperCase()}`}</Text>
           </View>
 
           <View style={styles.tagRow}>
-            <DossierTag label={patient?.insurance} icon="shield-checkmark" color={COLORS.sky} />
-            <DossierTag label={patient?.sex === 'M' ? 'GENOTIPO XY' : 'GENOTIPO XX'} icon="male-female" color={COLORS.pink} />
-            <DossierTag label={`${patient?.age} AÑOS`} icon="calendar" color={COLORS.poison} />
+            <DossierTag label={patient?.insurance || 'FONASA'} icon="shield-checkmark" color={COLORS.sky} />
+            <DossierTag label={patient?.sex === 'M' ? 'MASCULINO (XY)' : 'FEMENINO (XX)'} icon="male-female" color={COLORS.pink} />
+            <DossierTag label={`${patient?.age ?? '--'} AÑOS`} icon="calendar" color={COLORS.poison} />
           </View>
         </View>
 
@@ -321,24 +354,73 @@ export default function PatientDossier() {
           {/* EVOLUTION TELEMETRY */}
           <View style={styles.panel}>
             <View style={styles.panelHeader}>
-              <Ionicons name="pulse" size={20} color={COLORS.crimson} />
-              <Text style={styles.panelTitle}>EVOLUCIÓN BIOMÉTRICA (KG)</Text>
+              <Ionicons name="pulse" size={20} color={activeChartColor} />
+              <Text style={styles.panelTitle}>EVOLUCIÓN COMPARATIVA</Text>
             </View>
-            {validWeightRecords.length > 1 ? (
+
+            <View style={styles.metricToggleRow}>
+              {[
+                { key: 'weight' as const, label: 'PESO (KG)', color: COLORS.crimson },
+                { key: 'waist' as const, label: 'CINTURA (CM)', color: COLORS.sky },
+                { key: 'fat' as const, label: '% GRASA', color: COLORS.poison },
+              ].map((m) => {
+                const isActive = chartMetric === m.key;
+                return (
+                  <TouchableOpacity
+                    key={m.key}
+                    style={[styles.metricBtn, isActive && { borderColor: m.color, backgroundColor: `${m.color}18` }]}
+                    onPress={() => {
+                      safeSelection();
+                      setChartMetric(m.key);
+                    }}
+                  >
+                    <Text style={[styles.metricBtnTxt, isActive && { color: m.color }]} numberOfLines={1} adjustsFontSizeToFit>
+                      {m.label}
+                    </Text>
+                  </TouchableOpacity>
+                );
+              })}
+            </View>
+
+            <View style={styles.deltaStrip}>
+              <View style={styles.deltaChip}>
+                <Text style={styles.deltaLbl}>PESO</Text>
+                <Text style={[styles.deltaVal, { color: COLORS.crimson }]}>
+                  {weightDelta ? `${weightDelta.latest} kg (${weightDelta.delta > 0 ? '+' : ''}${weightDelta.delta})` : latest?.weight_kg ? `${latest.weight_kg} kg` : '--'}
+                </Text>
+              </View>
+              <View style={styles.deltaChip}>
+                <Text style={styles.deltaLbl}>CINTURA</Text>
+                <Text style={[styles.deltaVal, { color: COLORS.sky }]}>
+                  {waistDelta ? `${waistDelta.latest} cm (${waistDelta.delta > 0 ? '+' : ''}${waistDelta.delta})` : latest?.waist_cm ? `${latest.waist_cm} cm` : '--'}
+                </Text>
+              </View>
+              <View style={styles.deltaChip}>
+                <Text style={styles.deltaLbl}>% GRASA</Text>
+                <Text style={[styles.deltaVal, { color: COLORS.poison }]}>
+                  {fatDelta ? `${fatDelta.latest}% (${fatDelta.delta > 0 ? '+' : ''}${fatDelta.delta})` : latest?.fat_percent != null ? `${latest.fat_percent}%` : '--'}
+                </Text>
+              </View>
+            </View>
+
+            {activeSeries.length > 1 ? (
               <LineChart
-                data={weightData}
-                width={SCREEN_WIDTH - 40}
-                height={220}
-                chartConfig={chartConfig}
+                data={activeChartData}
+                width={SCREEN_WIDTH - 64}
+                height={200}
+                chartConfig={{
+                  ...chartConfig,
+                  color: () => activeChartColor,
+                }}
                 bezier
                 style={styles.chart}
                 withInnerLines={true}
-                segments={5}
+                segments={4}
               />
             ) : (
               <View style={styles.noData}>
-                <Ionicons name="alert-circle" size={50} color={COLORS.muted} />
-                <Text style={styles.noDataText}>SIN DATOS DE EVOLUCIÓN</Text>
+                <Ionicons name="alert-circle" size={40} color={COLORS.muted} />
+                <Text style={styles.noDataText}>MÍNIMO 2 CONTROLES PARA GRAFICAR ESTA CURVA</Text>
               </View>
             )}
           </View>
@@ -347,13 +429,14 @@ export default function PatientDossier() {
           <View style={styles.actionGrid}>
             <CyberButton 
               title="NUEVO ESCANEO"
-              icon={<Ionicons name="scan" size={24} color={COLORS.crimson} />}
+              icon={<Ionicons name="scan" size={20} color={COLORS.crimson} />}
               color={COLORS.crimson}
               onPress={() => router.push({ pathname: '/(app)/calculator', params: { patientId: id } })}
+              style={styles.actionGridItem}
             />
             <CyberButton 
               title="PLAN DIETÉTICO"
-              icon={<Ionicons name="restaurant" size={24} color={COLORS.pink} />}
+              icon={<Ionicons name="restaurant" size={20} color={COLORS.pink} />}
               color={COLORS.pink}
               onPress={() => {
                 const kcalTarget = latest?.tdee_kcal || 2000;
@@ -368,27 +451,30 @@ export default function PatientDossier() {
                   }
                 });
               }}
+              style={styles.actionGridItem}
             />
             <CyberButton 
               title="BIOQUÍMICA"
-              icon={<Ionicons name="flask" size={24} color={COLORS.sky} />}
+              icon={<Ionicons name="flask" size={20} color={COLORS.sky} />}
               color={COLORS.sky}
               onPress={() => router.push({ pathname: '/(app)/biochemical/new' as any, params: { patientId: id } })}
+              style={styles.actionGridItem}
             />
             <CyberButton 
-              title="HÁBITOS & LIFESTYLE"
-              icon={<Ionicons name="body" size={24} color={COLORS.gold} />}
+              title="HÁBITOS"
+              icon={<Ionicons name="body" size={20} color={COLORS.gold} />}
               color={COLORS.gold}
               onPress={() => router.push({ pathname: '/(app)/lifestyle/new' as any, params: { patientId: id } })}
+              style={styles.actionGridItem}
             />
             
             {records.length > 0 && (
               <CyberButton 
                 title="GENERAR DOSSIER PDF"
-                icon={<Ionicons name="document-text" size={24} color={COLORS.neon} />}
+                icon={<Ionicons name="document-text" size={22} color={COLORS.neon} />}
                 color={COLORS.neon}
                 onPress={() => handleGeneratePDF()}
-                style={{ marginTop: 20 }}
+                style={styles.actionFullItem}
               />
             )}
           </View>
@@ -634,6 +720,36 @@ export default function PatientDossier() {
                     ))}
                   </View>
 
+                  {selectedPlan.meal_schedule &&
+                    MEAL_SLOTS.some((s) =>
+                      Object.values(selectedPlan.meal_schedule?.[s.key] || {}).some((q: any) => Number(q) > 0)
+                    ) && (
+                      <View style={{ marginTop: 22 }}>
+                        <Text style={styles.detailLabel}>TIEMPOS DE COMIDA:</Text>
+                        <View style={{ gap: 8 }}>
+                          {MEAL_SLOTS.map((slot) => {
+                            const slotMap = selectedPlan.meal_schedule?.[slot.key] || {};
+                            const entries = Object.entries(slotMap).filter(([, q]) => Number(q) > 0);
+                            if (entries.length === 0) return null;
+                            const slotKcal = Math.round(computeSlotTotals(slotMap).kcal);
+                            return (
+                              <View key={slot.key} style={styles.slotModalCard}>
+                                <View style={{ flexDirection: 'row', justifyContent: 'space-between', marginBottom: 4 }}>
+                                  <Text style={styles.slotModalTitle}>{slot.label} ({slot.time})</Text>
+                                  <Text style={styles.slotModalKcal}>{slotKcal} kcal</Text>
+                                </View>
+                                <Text style={styles.slotModalItems}>
+                                  {entries
+                                    .map(([k, q]) => `${INTA_EQUIVALENTS[k as EquivalentKey]?.nombre || k}: ${q}`)
+                                    .join(' · ')}
+                                </Text>
+                              </View>
+                            );
+                          })}
+                        </View>
+                      </View>
+                    )}
+
                   <TouchableOpacity
                     style={[styles.saveEditBtn, { backgroundColor: COLORS.pink, marginTop: 24 }]}
                     onPress={async () => {
@@ -840,114 +956,120 @@ const styles = StyleSheet.create({
   center: { flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: COLORS.bg, gap: 30 },
   loadingText: { color: COLORS.orange, fontSize: 18, fontWeight: '900', letterSpacing: 5, fontFamily: FONTS.horror },
   header: { 
-    padding: 45, 
+    paddingHorizontal: 20,
+    paddingBottom: 20,
     alignItems: 'center', 
     backgroundColor: 'rgba(5,5,10,0.96)', 
-    borderBottomWidth: 3, 
+    borderBottomWidth: 2, 
     borderBottomColor: COLORS.purple,
     shadowColor: COLORS.purple,
     shadowOpacity: 0.3,
-    shadowRadius: 20
+    shadowRadius: 14
   },
-  avatarWrapper: { position: 'relative', marginBottom: 35 },
+  avatarWrapper: { position: 'relative', marginBottom: 14 },
   avatar: { 
-    width: 130, 
-    height: 130, 
-    borderRadius: 0, 
+    width: 76, 
+    height: 76, 
+    borderRadius: 16, 
     backgroundColor: '#000', 
     justifyContent: 'center', 
     alignItems: 'center', 
-    borderWidth: 3, 
+    borderWidth: 2, 
     borderColor: COLORS.neon, 
     shadowColor: COLORS.neon,
     shadowOpacity: 0.4,
-    shadowRadius: 15
+    shadowRadius: 10
   },
-  avatarLetter: { fontSize: 72, fontFamily: FONTS.horror, color: COLORS.neon },
+  avatarLetter: { fontSize: 40, fontFamily: FONTS.horror, color: COLORS.neon },
   skullBadge: { 
     position: 'absolute', 
-    bottom: -18, 
-    right: -18, 
-    width: 50, 
-    height: 50, 
-    borderRadius: 25, 
+    bottom: -6, 
+    right: -6, 
+    width: 28, 
+    height: 28, 
+    borderRadius: 14, 
     backgroundColor: COLORS.crimson, 
     justifyContent: 'center', 
     alignItems: 'center', 
     shadowColor: COLORS.crimson,
     shadowOpacity: 0.6,
-    shadowRadius: 15,
-    elevation: 10
+    shadowRadius: 8,
+    elevation: 6
   },
   subjectName: { 
-    fontSize: 48, 
+    fontSize: 28, 
     fontFamily: FONTS.horror, 
     color: COLORS.white, 
     textAlign: 'center', 
-    letterSpacing: 4, 
+    letterSpacing: 2, 
     textShadowColor: COLORS.purple, 
-    textShadowRadius: 15 
+    textShadowRadius: 10 
   },
   idContainer: { 
     backgroundColor: 'rgba(157,0,255,0.08)', 
-    paddingHorizontal: 25, 
-    paddingVertical: 10, 
-    marginTop: 20, 
-    borderWidth: 2, 
+    paddingHorizontal: 14, 
+    paddingVertical: 5, 
+    marginTop: 8, 
+    borderRadius: 6,
+    borderWidth: 1, 
     borderColor: COLORS.purple 
   },
-  idText: { color: COLORS.bone, fontSize: 12, fontWeight: '900', letterSpacing: 2 },
-  tagRow: { flexDirection: 'row', gap: 18, marginTop: 45, flexWrap: 'wrap', justifyContent: 'center' },
+  idText: { color: COLORS.bone, fontSize: 10, fontWeight: '900', letterSpacing: 1.5 },
+  tagRow: { flexDirection: 'row', gap: 8, marginTop: 14, flexWrap: 'wrap', justifyContent: 'center' },
   dTag: { 
     flexDirection: 'row', 
     alignItems: 'center', 
-    gap: 12, 
-    paddingHorizontal: 18, 
-    paddingVertical: 12, 
-    borderWidth: 2, 
+    gap: 6, 
+    paddingHorizontal: 10, 
+    paddingVertical: 6, 
+    borderWidth: 1.5, 
+    borderRadius: 8,
     backgroundColor: '#000' 
   },
-  dTagText: { fontSize: 13, fontWeight: '900', letterSpacing: 2 },
-  content: { padding: 30, gap: 45 },
-  consoleRow: { flexDirection: 'row', gap: 20 },
+  dTagText: { fontSize: 11, fontWeight: '900', letterSpacing: 1 },
+  content: { padding: 16, gap: 20 },
+  consoleRow: { flexDirection: 'row', gap: 12 },
   consoleCard: { 
     flex: 1, 
     backgroundColor: COLORS.bg2, 
-    padding: 25, 
-    borderLeftWidth: 8, 
-    borderWidth: 2, 
+    padding: 16, 
+    borderLeftWidth: 5, 
+    borderWidth: 1.5, 
+    borderRadius: 8,
     borderColor: COLORS.dim,
     shadowColor: '#000',
-    shadowOpacity: 0.5,
-    shadowRadius: 10
+    shadowOpacity: 0.4,
+    shadowRadius: 8
   },
-  consoleLabel: { fontSize: 11, fontWeight: '900', color: COLORS.muted, marginBottom: 15, letterSpacing: 2, textTransform: 'uppercase' },
-  consoleValue: { fontSize: 36, fontWeight: '900', fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace', color: COLORS.white },
-  consoleStatus: { fontSize: 13, color: COLORS.bone, fontWeight: '900', marginTop: 12, textTransform: 'uppercase' },
+  consoleLabel: { fontSize: 10, fontWeight: '900', color: COLORS.muted, marginBottom: 6, letterSpacing: 1.5, textTransform: 'uppercase' },
+  consoleValue: { fontSize: 26, fontWeight: '900', fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace', color: COLORS.white },
+  consoleStatus: { fontSize: 11, color: COLORS.bone, fontWeight: '900', marginTop: 6, textTransform: 'uppercase' },
   panel: { 
     backgroundColor: 'rgba(10,10,15,0.7)', 
-    padding: 20, 
+    padding: 16, 
     borderWidth: 1.5, 
     borderColor: COLORS.purple, 
     borderRadius: 8,
     shadowColor: COLORS.purple,
     shadowOpacity: 0.3,
-    shadowRadius: 15
+    shadowRadius: 12
   },
-  panelHeader: { flexDirection: 'row', alignItems: 'center', gap: 15, marginBottom: 30 },
-  panelTitle: { fontSize: 16, fontWeight: '900', color: COLORS.orange, letterSpacing: 3, fontFamily: FONTS.horror },
-  chart: { marginVertical: 20, borderRadius: 0 },
+  panelHeader: { flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 14 },
+  panelTitle: { fontSize: 15, fontWeight: '900', color: COLORS.orange, letterSpacing: 2, fontFamily: FONTS.horror },
+  chart: { marginVertical: 10, borderRadius: 0 },
   noData: { 
-    height: 180, 
+    height: 120, 
     justifyContent: 'center', 
     alignItems: 'center', 
     borderStyle: 'dashed', 
-    borderWidth: 3, 
+    borderWidth: 2, 
     borderColor: COLORS.dim, 
-    gap: 20 
+    gap: 12 
   },
-  noDataText: { color: COLORS.muted, fontSize: 13, fontWeight: '900', letterSpacing: 2 },
-  actionGrid: { flexDirection: 'column', gap: 15 },
+  noDataText: { color: COLORS.muted, fontSize: 12, fontWeight: '900', letterSpacing: 1.5 },
+  actionGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 10 },
+  actionGridItem: { flexBasis: '48%', flexGrow: 1, minWidth: 145 },
+  actionFullItem: { width: '100%', marginTop: 4 },
   historySection: { gap: 25, marginBottom: 80 },
   sectionHeader: { 
     fontSize: 18, 
@@ -1016,4 +1138,15 @@ const styles = StyleSheet.create({
   editChip: { borderWidth: 1, borderColor: COLORS.dim, borderRadius: RADIUS.sm, paddingHorizontal: 12, paddingVertical: 8, backgroundColor: '#000' },
   saveEditBtn: { backgroundColor: COLORS.sky, borderRadius: RADIUS.sm, paddingVertical: 14, alignItems: 'center', marginTop: 10, marginBottom: 20 },
   saveEditTxt: { color: '#000', fontWeight: '900', fontSize: 13, letterSpacing: 1 },
+  metricToggleRow: { flexDirection: 'row', gap: 6, marginBottom: 10 },
+  metricBtn: { flex: 1, paddingVertical: 8, paddingHorizontal: 6, borderRadius: 8, borderWidth: 1, borderColor: COLORS.dim, backgroundColor: '#000', alignItems: 'center' },
+  metricBtnTxt: { color: COLORS.muted, fontSize: 10, fontWeight: '900', letterSpacing: 0.5 },
+  deltaStrip: { flexDirection: 'row', gap: 8, marginBottom: 10 },
+  deltaChip: { flex: 1, backgroundColor: '#000', borderWidth: 1, borderColor: COLORS.bg4, borderRadius: 6, padding: 8 },
+  deltaLbl: { color: COLORS.muted, fontSize: 8.5, fontWeight: '900' },
+  deltaVal: { fontSize: 11, fontWeight: '900', marginTop: 2 },
+  slotModalCard: { backgroundColor: '#000', borderWidth: 1, borderColor: COLORS.bg4, borderRadius: 8, padding: 10 },
+  slotModalTitle: { color: COLORS.neon, fontSize: 11, fontWeight: '900' },
+  slotModalKcal: { color: COLORS.pink, fontSize: 11, fontWeight: '900' },
+  slotModalItems: { color: COLORS.bone, fontSize: 10.5, lineHeight: 16 },
 });

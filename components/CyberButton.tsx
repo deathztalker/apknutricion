@@ -61,7 +61,9 @@ export default function CyberButton({
       </Animated.View>
       <View style={styles.content}>
         {icon && <View style={styles.iconContainer}>{icon}</View>}
-        <Text style={[styles.title, { color }]}>{title}</Text>
+        <Text style={[styles.title, { color }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.72}>
+          {title}
+        </Text>
       </View>
     </TouchableOpacity>
   );
@@ -69,32 +71,37 @@ export default function CyberButton({
 
 const styles = StyleSheet.create({
   container: {
-    marginVertical: 8,
-    minHeight: 60,
+    marginVertical: 6,
+    minHeight: 56,
     justifyContent: 'center',
     alignItems: 'center',
     position: 'relative',
+    borderRadius: 10,
+    overflow: 'hidden',
   },
   glow: {
     ...StyleSheet.absoluteFillObject,
     backgroundColor: 'rgba(0, 0, 0, 0.85)',
     borderWidth: 2,
+    borderRadius: 10,
+    overflow: 'hidden',
   },
   content: {
     flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
     zIndex: 1,
-    paddingHorizontal: 20,
-    paddingVertical: 14,
-    gap: 10,
+    paddingHorizontal: 14,
+    paddingVertical: 12,
+    gap: 8,
   },
   iconContainer: {
-    marginRight: 4,
+    marginRight: 2,
   },
   title: {
     fontFamily: FONTS.horror,
-    fontSize: 22,
-    letterSpacing: 3,
+    fontSize: 19,
+    letterSpacing: 1.8,
+    flexShrink: 1,
   },
 });

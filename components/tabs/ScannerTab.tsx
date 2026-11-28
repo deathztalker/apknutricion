@@ -37,7 +37,7 @@ export default function ScannerTab({ patient, setPatient, form, setForm, results
             keyboardType="numeric"
           />
           <View style={styles.inputGroup}>
-            <Text style={styles.inputLabel}>GENOTIPO</Text>
+            <Text style={styles.inputLabel}>GENOTIPO / SEXO</Text>
             <View style={styles.miniBtnRow}>
               <TouchableOpacity
                 style={[styles.miniBtn, patient.sex === 'M' && styles.activeMiniBtn]}
@@ -46,7 +46,13 @@ export default function ScannerTab({ patient, setPatient, form, setForm, results
                   setPatient({ ...patient, sex: 'M' });
                 }}
               >
-                <Text style={[styles.miniBtnText, patient.sex === 'M' && styles.activeMiniBtnText]}>XY</Text>
+                <Text
+                  style={[styles.miniBtnText, patient.sex === 'M' && styles.activeMiniBtnText]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                >
+                  ♂ MASC (XY)
+                </Text>
               </TouchableOpacity>
               <TouchableOpacity
                 style={[styles.miniBtn, patient.sex === 'F' && styles.activeMiniBtn]}
@@ -55,7 +61,13 @@ export default function ScannerTab({ patient, setPatient, form, setForm, results
                   setPatient({ ...patient, sex: 'F' });
                 }}
               >
-                <Text style={[styles.miniBtnText, patient.sex === 'F' && styles.activeMiniBtnText]}>XX</Text>
+                <Text
+                  style={[styles.miniBtnText, patient.sex === 'F' && styles.activeMiniBtnText]}
+                  numberOfLines={1}
+                  adjustsFontSizeToFit
+                >
+                  ♀ FEM (XX)
+                </Text>
               </TouchableOpacity>
             </View>
           </View>
@@ -142,6 +154,39 @@ export default function ScannerTab({ patient, setPatient, form, setForm, results
           />
         </View>
       </View>
+
+      {Boolean(results?.bmi || results?.tdee) && (
+        <View style={styles.livePreviewCard}>
+          <Text style={styles.livePreviewTitle}>VISTA RÁPIDA EN VIVO · MINSAL</Text>
+          <View style={styles.liveGrid}>
+            <View style={styles.liveCell}>
+              <Text style={styles.liveLbl}>IMC</Text>
+              <Text style={[styles.liveVal, { color: results?.bmiColor || COLORS.neon }]}>
+                {results?.bmi ?? '--'}
+              </Text>
+              <Text style={styles.liveSub} numberOfLines={2}>
+                {results?.bmiStatus || 'Ingresa peso/talla'}
+              </Text>
+            </View>
+            <View style={styles.liveCell}>
+              <Text style={styles.liveLbl}>VCT ESTIMADO</Text>
+              <Text style={[styles.liveVal, { color: COLORS.orange }]}>
+                {results?.tdee ? `${results.tdee}` : '--'}
+              </Text>
+              <Text style={styles.liveSub}>kcal / día</Text>
+            </View>
+            <View style={styles.liveCell}>
+              <Text style={styles.liveLbl}>RIESGO CV / ICT</Text>
+              <Text style={[styles.liveVal, { color: results?.cvColor || COLORS.sky }]} numberOfLines={1} adjustsFontSizeToFit>
+                {results?.ict ?? '--'}
+              </Text>
+              <Text style={styles.liveSub} numberOfLines={2}>
+                {results?.cvRisk && results.cvRisk !== '—' ? results.cvRisk : 'Sin cintura'}
+              </Text>
+            </View>
+          </View>
+        </View>
+      )}
     </View>
   );
 }
@@ -213,4 +258,33 @@ const styles = StyleSheet.create({
   },
   bpHeader: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 4 },
   bpBadge: { fontSize: 11, fontWeight: '900', letterSpacing: 0.5 },
+  livePreviewCard: {
+    backgroundColor: 'rgba(0, 255, 159, 0.05)',
+    borderWidth: 1.5,
+    borderColor: 'rgba(0, 255, 159, 0.35)',
+    borderRadius: 10,
+    padding: 14,
+    gap: 10,
+  },
+  livePreviewTitle: {
+    color: COLORS.neon,
+    fontSize: 10,
+    fontWeight: '900',
+    letterSpacing: 1.2,
+  },
+  liveGrid: {
+    flexDirection: 'row',
+    gap: 8,
+  },
+  liveCell: {
+    flex: 1,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    borderRadius: 8,
+    padding: 10,
+    borderWidth: 1,
+    borderColor: COLORS.bg4,
+  },
+  liveLbl: { color: COLORS.muted, fontSize: 9, fontWeight: '900', letterSpacing: 0.6 },
+  liveVal: { color: COLORS.white, fontSize: 18, fontWeight: '900', marginTop: 2 },
+  liveSub: { color: COLORS.bone, fontSize: 9.5, fontWeight: '700', marginTop: 2 },
 });

@@ -4,6 +4,7 @@ import { Ionicons } from '@expo/vector-icons';
 import { COLORS } from '../../constants/theme';
 import { SectionHeader } from '../ui/LayoutComponents';
 import { ClinicalRecord } from '../../types';
+import { formatDate } from '../../lib/calculations';
 
 interface Props {
   session: any;
@@ -49,8 +50,9 @@ export default function HistoryTab({ session, patientId, globalHistory, guestRec
 
       {records.length === 0 ? (
         <View style={styles.emptyCard}>
-          <Ionicons name="skull" size={60} color={COLORS.dim} />
-          <Text style={styles.emptyText}>SIN TRANSMISIONES PREVIAS</Text>
+          <Ionicons name="skull" size={56} color={COLORS.dim} />
+          <Text style={styles.emptyText}>MEOW CLUB · SIN REGISTROS PREVIOS 🐱💀</Text>
+          <Text style={styles.emptySub}>Las evaluaciones guardadas aparecerán aquí para recargar o exportar.</Text>
         </View>
       ) : (
         records.map((rec: any) => (
@@ -60,11 +62,14 @@ export default function HistoryTab({ session, patientId, globalHistory, guestRec
             onPress={() => onSelectRecord(rec)}
           >
             <View style={styles.historyHead}>
-              <View>
+              <View style={{ flex: 1 }}>
                 <Text style={styles.historyName}>{rec.patients?.full_name || 'Paciente Local'}</Text>
-                <Text style={styles.historyDate}>{rec.record_date ? new Date(rec.record_date).toLocaleDateString('es-CL') : '--'}</Text>
+                <Text style={styles.historyDate}>{formatDate(rec.record_date)}</Text>
               </View>
-              <Ionicons name="chevron-forward" size={20} color={COLORS.gold} />
+              <View style={styles.loadBadge}>
+                <Text style={styles.loadBadgeTxt}>CARGAR EN CALCULADORA</Text>
+                <Ionicons name="chevron-forward" size={16} color={COLORS.gold} />
+              </View>
             </View>
             <View style={styles.historyGrid}>
               <HStat label="PESO" val={`${rec.weight_kg || '--'} KG`} color={COLORS.bone} />
@@ -93,10 +98,23 @@ const styles = StyleSheet.create({
   searchBar: { flexDirection: 'row', alignItems: 'center', backgroundColor: '#000', borderWidth: 2, borderColor: COLORS.gold, paddingHorizontal: 15, height: 50, gap: 12, marginBottom: 20, borderRadius: 6 },
   searchInput: { flex: 1, color: COLORS.white, fontSize: 14, fontWeight: '900', letterSpacing: 1 },
   iconBtn: { padding: 12, backgroundColor: COLORS.bg1, borderWidth: 1.5, borderColor: COLORS.dim, borderRadius: 6 },
-  emptyCard: { alignItems: 'center', justifyContent: 'center', padding: 40, borderWidth: 2, borderColor: COLORS.dim, borderStyle: 'dashed', borderRadius: 8 },
-  emptyText: { color: COLORS.muted, fontSize: 20, marginTop: 15, fontWeight: 'bold' },
-  historyCard: { backgroundColor: COLORS.bg2, padding: 20, borderWidth: 1.5, borderColor: COLORS.dim, marginBottom: 15, borderLeftWidth: 6, borderLeftColor: COLORS.gold, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 10, borderRadius: 6 },
-  historyHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 15 },
+  emptyCard: { alignItems: 'center', justifyContent: 'center', padding: 32, borderWidth: 2, borderColor: COLORS.dim, borderStyle: 'dashed', borderRadius: 10 },
+  emptyText: { color: COLORS.bone, fontSize: 16, marginTop: 12, fontWeight: '900', textAlign: 'center' },
+  emptySub: { color: COLORS.muted, fontSize: 12, marginTop: 6, textAlign: 'center' },
+  historyCard: { backgroundColor: COLORS.bg2, padding: 18, borderWidth: 1.5, borderColor: COLORS.dim, marginBottom: 12, borderLeftWidth: 6, borderLeftColor: COLORS.gold, shadowColor: '#000', shadowOpacity: 0.3, shadowRadius: 10, borderRadius: 8 },
+  historyHead: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12, gap: 8 },
+  loadBadge: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 4,
+    paddingHorizontal: 8,
+    paddingVertical: 4,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: 'rgba(245, 200, 66, 0.4)',
+    backgroundColor: 'rgba(245, 200, 66, 0.08)',
+  },
+  loadBadgeTxt: { color: COLORS.gold, fontSize: 9, fontWeight: '900', letterSpacing: 0.5 },
   historyName: { fontSize: 18, color: COLORS.white, fontWeight: '900', letterSpacing: 1, marginBottom: 6 },
   historyDate: { fontSize: 12, color: COLORS.muted, fontWeight: 'bold' },
   historyGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 15 },

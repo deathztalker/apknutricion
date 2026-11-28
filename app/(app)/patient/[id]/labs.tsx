@@ -8,6 +8,7 @@ import { safeSelection, safeImpact, HapticStyle } from '../../../../lib/haptics'
 import { LineChart } from 'react-native-chart-kit';
 import { Ionicons } from '@expo/vector-icons';
 import NeuralBackground from '../../../../components/NeuralBackground';
+import { ScreenHeader } from '../../../../components/ui/ScreenHeader';
 import { useAuthStore } from '../../../../store/authStore';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -138,23 +139,13 @@ export default function LabsTerminal() {
 
   return (
     <NeuralBackground>
-      <View style={[styles.container, { paddingTop: insets.top }]}>
-        <View style={styles.header}>
-          <TouchableOpacity 
-            style={{ marginRight: 15 }} 
-            onPress={() => {
-              safeSelection();
-              router.back();
-            }}
-          >
-            <Ionicons name="chevron-back" size={28} color={COLORS.neon} />
-          </TouchableOpacity>
-          <Ionicons name="flask" size={32} color={COLORS.neon} style={{ marginRight: 10 }} />
-          <View>
-            <Text style={styles.headerTitle}>TERMINAL BIOQUÍMICO</Text>
-            <Text style={styles.headerSub}>ANÁLISIS HISTÓRICO DEL SUJETO</Text>
-          </View>
-        </View>
+      <View style={styles.container}>
+        <ScreenHeader
+          title="BIOQUÍMICA"
+          subtitle="ANÁLISIS HISTÓRICO DEL SUJETO"
+          icon="flask"
+          accentColor={COLORS.neon}
+        />
 
         <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
           {/* Glucose Trend */}
@@ -237,7 +228,7 @@ export default function LabsTerminal() {
             <View style={styles.modalView}>
               <Text style={styles.modalTitle}>INGRESAR DATOS LAB</Text>
               
-              <ScrollView contentContainerStyle={{ gap: 15 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
+              <ScrollView style={{ flexShrink: 1 }} contentContainerStyle={{ gap: 12 }} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
                 <LabInput label="GLUCOSA (mg/dL)" value={newLab.glucose_mg} onChange={(v: string) => setNewLab({...newLab, glucose_mg: v})} />
                 <LabInput label="INSULINA (µUI/mL)" value={newLab.insulin_u} onChange={(v: string) => setNewLab({...newLab, insulin_u: v})} />
                 <LabInput label="HbA1c (%)" value={newLab.hba1c} onChange={(v: string) => setNewLab({...newLab, hba1c: v})} />
@@ -352,27 +343,27 @@ const styles = StyleSheet.create({
   labUnit: { fontSize: 11, color: COLORS.muted, fontWeight: 'bold' },
   fab: {
     position: 'absolute',
-    bottom: 35,
-    right: 35,
-    width: 75,
-    height: 75,
-    borderRadius: 0,
+    bottom: 24,
+    right: 20,
+    width: 56,
+    height: 56,
+    borderRadius: 28,
     backgroundColor: COLORS.neon,
     justifyContent: 'center',
     alignItems: 'center',
     shadowColor: COLORS.neon,
     shadowOpacity: 0.6,
-    shadowRadius: 15,
+    shadowRadius: 12,
     elevation: 10,
   },
-  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.98)', justifyContent: 'center', alignItems: 'center', padding: 25 },
-  modalView: { width: '100%', maxWidth: 450, backgroundColor: COLORS.bg1, borderWidth: 3, borderColor: COLORS.neon, padding: 35, gap: 25, shadowColor: COLORS.neon, shadowOpacity: 0.5, shadowRadius: 30 },
-  modalTitle: { fontSize: 32, fontFamily: FONTS.horror, color: COLORS.white, textAlign: 'center', letterSpacing: 3 },
+  modalOverlay: { flex: 1, backgroundColor: 'rgba(0,0,0,0.92)', justifyContent: 'center', alignItems: 'center', padding: 16 },
+  modalView: { width: '100%', maxWidth: 450, maxHeight: '86%', backgroundColor: COLORS.bg1, borderWidth: 2, borderColor: COLORS.neon, borderRadius: 12, padding: 20, gap: 14, shadowColor: COLORS.neon, shadowOpacity: 0.45, shadowRadius: 20 },
+  modalTitle: { fontSize: 22, fontFamily: FONTS.horror, color: COLORS.white, textAlign: 'center', letterSpacing: 2 },
   inputContainer: { gap: 10 },
   label: { fontSize: 11, fontWeight: '900', color: COLORS.bone, letterSpacing: 2, textTransform: 'uppercase' },
-  input: { backgroundColor: '#000', borderWidth: 2, borderColor: COLORS.dim, padding: 18, color: COLORS.white, fontSize: 18, fontWeight: 'bold', fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace' },
-  modalActions: { flexDirection: 'row', gap: 20, marginTop: 15 },
-  modalButton: { flex: 1, height: 65, justifyContent: 'center', alignItems: 'center', borderWidth: 2 },
+  input: { backgroundColor: '#000', borderWidth: 2, borderColor: COLORS.dim, padding: 14, color: COLORS.white, fontSize: 16, fontWeight: 'bold', fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace' },
+  modalActions: { flexDirection: 'row', gap: 12, marginTop: 4 },
+  modalButton: { flex: 1, height: 48, borderRadius: 8, justifyContent: 'center', alignItems: 'center', borderWidth: 2 },
   cancelButton: { borderColor: COLORS.crimson, backgroundColor: 'rgba(255,0,60,0.05)' },
   saveButton: { borderColor: COLORS.neon, backgroundColor: 'rgba(0,255,159,0.05)' },
   cancelButtonText: { color: COLORS.crimson, fontWeight: '900', fontSize: 16, letterSpacing: 2, fontFamily: FONTS.horror },

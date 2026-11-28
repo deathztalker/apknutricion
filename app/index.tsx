@@ -1,4 +1,4 @@
-import { View, Text, StyleSheet, Animated, Image, ScrollView } from 'react-native';
+import { View, Text, StyleSheet, Animated, Image, ScrollView, TouchableOpacity } from 'react-native';
 import { router, useFocusEffect } from 'expo-router';
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { Ionicons } from '@expo/vector-icons';
@@ -7,7 +7,7 @@ import { COLORS, SHADOWS, FONTS, RADIUS, SPACING } from '../constants/theme';
 import TerminalBackground from '../components/TerminalBackground';
 import CyberButton from '../components/CyberButton';
 import { useAuthStore } from '../store/authStore';
-import { safeImpact, safeNotification, HapticStyle, HapticType } from '../lib/haptics';
+import { safeImpact, safeNotification, safeSelection, HapticStyle, HapticType } from '../lib/haptics';
 
 const SEQUENCE = [
   '> INICIANDO KERNEL PUNK...',
@@ -45,9 +45,16 @@ export default function Index() {
         setBootComplete(true);
         safeNotification(HapticType.Success);
       }
-    }, 350);
+    }, 200);
     return () => clearInterval(interval);
   }, []);
+
+  const skipBoot = () => {
+    if (bootComplete) return;
+    safeSelection();
+    setBootLines(SEQUENCE);
+    setBootComplete(true);
+  };
 
   useEffect(() => {
     scrollViewRef.current?.scrollToEnd({ animated: true });
@@ -116,42 +123,51 @@ export default function Index() {
           </View>
           <Animated.View style={{ transform: [{ translateX: glitchX }], opacity: glitchOpacity }}>
             <Text style={styles.title}>
-              [ TERMINAL NUTRIBOT //_ ]{'\n'}
-              <Text style={{ color: COLORS.primary }}>METABOLIC FIEND</Text>
+              [ MEOW CLUB //_ ]{'\n'}
+              <Text style={{ color: COLORS.primary }}>METABOLIC FIEND 🐱💀</Text>
             </Text>
           </Animated.View>
           <View style={styles.divider} />
-          <Text style={styles.subtitle}>SYNDROME OS // CORE v9</Text>
+          <Text style={styles.subtitle}>CLÍNICA NUTRICIONAL MINSAL · v9</Text>
         </Animated.View>
 
-        <View style={styles.consoleContainer}>
+        <TouchableOpacity
+          activeOpacity={0.85}
+          onPress={skipBoot}
+          style={styles.consoleContainer}
+        >
           <ScrollView ref={scrollViewRef} showsVerticalScrollIndicator={false}>
             {bootLines.map((line, i) => (
               <Text
                 key={i}
                 style={{
-                  color: line.includes('[ OK ]') ? COLORS.neon : line.includes('FIEND') ? COLORS.crimson : COLORS.dim,
+                  color: line.includes('[ OK ]') ? COLORS.neon : line.includes('FIEND') ? COLORS.crimson : COLORS.muted,
                   fontFamily: FONTS.space,
                   fontSize: 11,
-                  marginBottom: 6,
-                  letterSpacing: 1,
+                  marginBottom: 5,
+                  letterSpacing: 0.8,
                 }}
               >
                 {line}
               </Text>
             ))}
           </ScrollView>
-        </View>
+          {!bootComplete && (
+            <Text style={{ color: COLORS.dim, fontSize: 9, fontFamily: FONTS.space, textAlign: 'right', marginTop: 4 }}>
+              TOCAR PARA SALTAR INTRO 🐾
+            </Text>
+          )}
+        </TouchableOpacity>
 
         <Animated.View style={[styles.buttonContainer, { opacity: fadeAnim, transform: [{ translateY: slideAnim }] }]}>
-          {bootComplete && hasHydrated && (
+          {hasHydrated && (
             <>
               {isAuthenticated ? (
                 <CyberButton
                   title="ENTRAR AL SISTEMA"
                   onPress={async () => {
                     await safeImpact(HapticStyle.Heavy);
-                    router.replace('/(app)/calculator');
+                    router.replace('/(app)/dashboard');
                   }}
                   color={COLORS.neon}
                   icon={<Ionicons name="enter" size={24} color={COLORS.neon} />}
@@ -173,12 +189,12 @@ export default function Index() {
           )}
         </Animated.View>
 
-        <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 24) }]}>
-          <Text style={styles.copyright}>© 2026 CREADO POR CAMILA OLIVARES ARCE</Text>
+        <View style={[styles.footer, { paddingBottom: Math.max(insets.bottom, 16) }]}>
+          <Text style={styles.copyright}>© 2026 CAMILA OLIVARES ARCE · NUTRIHORROR</Text>
           <Text style={styles.systemStatus}>
-            ESTATUS:{' '}
+            ESTADO:{' '}
             <Text style={{ color: COLORS.neon, fontFamily: FONTS.horror, fontSize: 13 }}>
-              {bootComplete ? 'CARNE FRESCA DETECTADA 💀 // v9.0' : 'INICIANDO...'}
+              {bootComplete ? 'SISTEMA LISTO · MODO OFFLINE' : 'INICIANDO...'}
             </Text>
           </Text>
         </View>
@@ -188,20 +204,20 @@ export default function Index() {
 }
 
 const styles = StyleSheet.create({
-  content: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: SPACING.xl },
-  header: { alignItems: 'center', marginBottom: SPACING.xl },
+  content: { flex: 1, justifyContent: 'space-between', alignItems: 'center', paddingHorizontal: SPACING.lg, paddingTop: SPACING.xl, paddingBottom: SPACING.lg },
+  header: { alignItems: 'center', marginBottom: SPACING.md },
   iconContainer: {
-    padding: SPACING.sm,
+    padding: 6,
     borderRadius: RADIUS.lg,
-    marginBottom: SPACING.lg,
+    marginBottom: SPACING.md,
     borderWidth: 2,
     borderColor: COLORS.pink,
     backgroundColor: 'rgba(255, 0, 255, 0.1)',
     overflow: 'hidden',
   },
   avatar: {
-    width: 120,
-    height: 120,
+    width: 100,
+    height: 100,
     borderRadius: RADIUS.md,
     resizeMode: 'cover',
   },
@@ -216,7 +232,7 @@ const styles = StyleSheet.create({
   },
   title: {
     fontFamily: FONTS.space,
-    fontSize: 24,
+    fontSize: 22,
     color: COLORS.white,
     textAlign: 'center',
     letterSpacing: 2,
@@ -225,29 +241,25 @@ const styles = StyleSheet.create({
     textShadowRadius: 12,
   },
   divider: {
-    width: 60,
-    height: 4,
+    width: 56,
+    height: 3,
     backgroundColor: COLORS.primary,
     borderRadius: 2,
-    marginVertical: SPACING.lg,
+    marginVertical: SPACING.sm,
     ...SHADOWS.primary,
   },
   subtitle: {
-    fontSize: 14,
+    fontSize: 12,
     color: COLORS.muted,
-    letterSpacing: 4,
+    letterSpacing: 3,
     textTransform: 'uppercase',
     fontWeight: '600',
   },
-  buttonContainer: { width: '100%', maxWidth: 320, marginTop: SPACING.md },
+  buttonContainer: { width: '100%', maxWidth: 320, marginTop: SPACING.sm },
   footer: {
-    position: 'absolute',
-    bottom: 0,
-    left: 0,
-    right: 0,
-    paddingBottom: 24,
+    paddingTop: 12,
     alignItems: 'center',
-    gap: 6,
+    gap: 4,
   },
   copyright: {
     fontSize: 9,

@@ -6,10 +6,12 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { safeImpact, safeSelection, HapticStyle } from '@/lib/haptics';
 
 import NeuralBackground from '@/components/NeuralBackground';
+import { ScreenHeader } from '@/components/ui/ScreenHeader';
 import CyberInput from '@/components/CyberInput';
 import CyberButton from '@/components/CyberButton';
 import { COLORS, SPACING, RADIUS, FONTS } from '@/constants/theme';
 import { biochemicalService } from '@/lib/supabase';
+import { calcHOMAIR, labStatus, LAB_RANGES } from '@/lib/calculations';
 import { useAuthStore } from '@/store/authStore';
 
 export default function BiochemicalScreen() {
@@ -26,6 +28,9 @@ export default function BiochemicalScreen() {
     trigliceridos: '',
     insulina: '',
     hba1c: '',
+    acido_urico: '',
+    tsh: '',
+    vitamina_d: '',
   });
 
   const parseNum = (v: string): number | null => {
@@ -34,6 +39,14 @@ export default function BiochemicalScreen() {
     const n = parseFloat(trimmed);
     return isNaN(n) ? null : n;
   };
+
+  const liveGlucose = parseNum(form.glucosa);
+  const liveInsulin = parseNum(form.insulina);
+  const liveHoma =
+    liveGlucose !== null && liveInsulin !== null && liveGlucose > 0 && liveInsulin > 0
+      ? calcHOMAIR(liveGlucose, liveInsulin)
+      : null;
+  const liveHomaStatus = liveHoma ? labStatus(liveHoma.value, LAB_RANGES.homa_ir) : null;
 
   const handleSave = async () => {
     if (!patientId) {
@@ -47,6 +60,9 @@ export default function BiochemicalScreen() {
     const triglycerides = parseNum(form.trigliceridos);
     const hdl = parseNum(form.hdl);
     const ldl = parseNum(form.ldl);
+    const uric_acid = parseNum(form.acido_urico);
+    const tsh = parseNum(form.tsh);
+    const vitamin_d = parseNum(form.vitamina_d);
 
     if (
       glucose_mg === null &&
@@ -55,7 +71,10 @@ export default function BiochemicalScreen() {
       total_chol === null &&
       triglycerides === null &&
       hdl === null &&
-      ldl === null
+      ldl === null &&
+      uric_acid === null &&
+      tsh === null &&
+      vitamin_d === null
     ) {
       return Alert.alert('Datos requeridos', 'Ingresa al menos un marcador bioquímico.');
     }
@@ -81,6 +100,9 @@ export default function BiochemicalScreen() {
         triglycerides,
         hdl,
         ldl,
+        uric_acid,
+        tsh,
+        vitamin_d,
       });
       if (error) throw error;
       Alert.alert('✅ Éxito', 'Bio-marcadores guardados localmente.', [
@@ -95,17 +117,13 @@ export default function BiochemicalScreen() {
 
   return (
     <NeuralBackground>
-      <View style={[styles.container, { paddingTop: insets.top }]}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => { safeSelection(); router.back(); }} style={styles.backBtn}>
-            <Ionicons name="chevron-back" size={28} color={COLORS.sky} />
-          </TouchableOpacity>
-          <Ionicons name="flask" size={32} color={COLORS.sky} style={{ marginRight: 10 }} />
-          <View>
-            <Text style={styles.headerTitle}>TERMINAL BIOQUÍMICO</Text>
-            <Text style={styles.headerSub}>INGRESO DE MARCADORES</Text>
-          </View>
-        </View>
+      <View style={styles.container}>
+        <ScreenHeader
+          title="BIOQUÍMICA"
+          subtitle="INGRESO DE MARCADORES"
+          icon="flask"
+          accentColor={COLORS.sky}
+        />
 
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
           <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">
@@ -141,6 +159,18 @@ export default function BiochemicalScreen() {
               keyboardType="numeric" 
               color={COLORS.sky} 
             />
+
+            {liveHoma && (
+              <View style={[styles.homaPreview, { borderColor: liveHomaStatus?.color || COLORS.sky }]}>
+                <View>
+                  <Text style={styles.homaLbl}>HOMA-IR CALCULADO EN VIVO</Text>
+                  <Text style={[styles.homaVal, { color: liveHomaStatus?.color || COLORS.neon }]}>
+                    {liveHoma.value} · {liveHomaStatus?.status || liveHoma.status}
+                  </Text>
+                </View>
+                <Ionicons name="flask" size={22} color={liveHomaStatus?.color || COLORS.sky} />
+              </View>
+            )}
 
             <View style={styles.separator} />
             <Text style={[styles.subtitle, { color: COLORS.gold }]}>// PERFIL LIPÍDICO</Text>
@@ -187,6 +217,38 @@ export default function BiochemicalScreen() {
               />
             </View>
 
+            <View style={styles.separator} />
+            <Text style={[styles.subtitle, { color: COLORS.purple }]}>// TIROIDES, ÁCIDO ÚRICO &amp; MICRONUTRIENTES</Text>
+
+            <View style={styles.row}>
+              <CyberInput
+                label="ÁC. ÚRICO (mg/dL)"
+                value={form.acido_urico}
+                onChangeText={(v: string) => setForm({ ...form, acido_urico: v })}
+                placeholder="0.0"
+                style={{ flex: 1 }}
+                keyboardType="numeric"
+                color={COLORS.purple}
+              />
+              <CyberInput
+                label="TSH (uUI/mL)"
+                value={form.tsh}
+                onChangeText={(v: string) => setForm({ ...form, tsh: v })}
+                placeholder="0.0"
+                style={{ flex: 1 }}
+                keyboardType="numeric"
+                color={COLORS.purple}
+              />
+            </View>
+            <CyberInput
+              label="VITAMINA D (ng/mL)"
+              value={form.vitamina_d}
+              onChangeText={(v: string) => setForm({ ...form, vitamina_d: v })}
+              placeholder="0.0"
+              keyboardType="numeric"
+              color={COLORS.purple}
+            />
+
             <CyberButton 
               title={loading ? "SINTETIZANDO..." : "GUARDAR BIO-MARCADORES"}
               onPress={handleSave}
@@ -231,5 +293,17 @@ const styles = StyleSheet.create({
     elevation: 8,
   },
   row: { flexDirection: 'row', gap: SPACING.md },
-  separator: { height: 1, backgroundColor: COLORS.dim, marginVertical: 20 }
+  separator: { height: 1, backgroundColor: COLORS.dim, marginVertical: 20 },
+  homaPreview: {
+    marginTop: 8,
+    backgroundColor: 'rgba(0,0,0,0.65)',
+    borderWidth: 1.5,
+    borderRadius: 10,
+    padding: 12,
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+  },
+  homaLbl: { color: COLORS.muted, fontSize: 9.5, fontWeight: '900', letterSpacing: 0.8 },
+  homaVal: { fontSize: 15, fontWeight: '900', marginTop: 2 },
 });

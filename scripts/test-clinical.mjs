@@ -26,6 +26,7 @@ const mockModules = {
     },
   },
   'expo-sharing': { shareAsync: async () => {}, isAvailableAsync: async () => false },
+  'expo-print': { printAsync: async () => {}, printToFileAsync: async () => ({ uri: 'file:///tmp/test.pdf' }) },
   'expo-file-system': { documentDirectory: '/tmp/', writeAsStringAsync: async () => {}, readAsStringAsync: async () => '' },
   'expo-document-picker': { getDocumentAsync: async () => ({ canceled: true }) },
 };
@@ -311,6 +312,233 @@ test('CSV escape & parse roundtrip with quotes, commas, empty fields, accents', 
   assert.equal(parsed[6], '');
   assert.equal(parsed[8], 'Av. "O\'Higgins" 123');
   assert.equal(parsed[9], 'Ñuñoa');
+});
+
+const reportsMod = require('../lib/reports.ts');
+
+test('Clinical PDF HTML: A4 layout, SVG bounds, biochemical panel & HTML escaping', () => {
+  const patient = {
+    full_name: 'Ana <script>alert(1)</script> & "Test"',
+    rut: '12.345.678-9',
+    sex: 'F',
+    age: 42,
+    insurance: 'FONASA',
+  };
+  const record = {
+    weight_kg: 68.5,
+    height_cm: 162,
+    systolic_bp: 122,
+    diastolic_bp: 78,
+    macro_prot_pct: 22,
+    macro_cho_pct: 48,
+    macro_fat_pct: 30,
+    record_date: '2026-05-10T10:00:00.000Z',
+    professional_indications: 'Control lipídico <3 meses> & hidratación.',
+  };
+  const calc = {
+    bmi: 26.1,
+    bmiStatus: 'Sobrepeso',
+    idealWeight: 57.5,
+    adjustedWeight: 60.2,
+    fatPercent: 28.4,
+    fatMassKg: 19.5,
+    leanMassKg: 49.0,
+    cvRisk: 'Moderado',
+    bpStatus: 'Normal',
+    gfr: 96,
+    kdigoStage: 'G1',
+    sarcopeniaRisk: 'Normal',
+    bmr: 1360,
+    tdee: 1890,
+    waterLiters: 2.4,
+    macros: { protG: 104, choG: 227, fatG: 63, protGkg: 1.52, choGkg: 3.31, fatGkg: 0.92 },
+  };
+  const ai = {
+    nutritional_diagnosis: 'Sobrepeso con riesgo cardiometabólico leve.',
+    summary: 'Balance energético levemente elevado.',
+    alerts: ['Triglicéridos limítrofes'],
+    recommendations: ['Aumentar fibra soluble >25g/día'],
+    goals: ['Reducir 2 kg en 8 semanas'],
+    follow_up: 'Reevaluación en 30 días.',
+  };
+  const history = [
+    { record_date: '2026-05-10T10:00:00Z', weight_kg: 68.5, waist_cm: 84, fat_percent: 28.4 },
+    { record_date: '2026-04-10T10:00:00Z', weight_kg: 70.1, waist_cm: 86, fat_percent: 29.8 },
+    { record_date: '2026-03-10T10:00:00Z', weight_kg: 72.0, waist_cm: 89, fat_percent: 31.2 },
+  ];
+  const latestBio = {
+    exam_date: '2026-05-08T09:00:00Z',
+    glucose_mg: 94,
+    hba1c: 5.4,
+    total_chol: 192,
+    hdl: 55,
+    ldl: 112,
+    triglycerides: 155,
+  };
+
+  const html = reportsMod.buildClinicalReportHTML(patient, record, calc, ai, history, latestBio);
+
+  assert.match(html, /@page\s*\{\s*size:\s*A4;\s*margin:\s*10mm\s+12mm;/);
+  assert.match(html, /background-color:\s*#FFFFFF/);
+  assert.match(html, /minmax\(0,\s*1fr\)/);
+  assert.match(html, /viewBox="0 0 560 160"/);
+  assert.ok(html.includes('EVOLUCIÓN COMPARATIVA: CINTURA (CM) Y % MASA GRASA'));
+  assert.doesNotMatch(html, /\bundefined\b|\bNaN\b|Invalid Date/);
+  assert.ok(!html.includes('<script>alert(1)</script>'), 'Raw <script> tag must be escaped');
+  assert.ok(html.includes('&lt;SCRIPT&gt;') || html.includes('&lt;script&gt;'));
+  assert.ok(html.includes('Triglicéridos') && html.includes('155'));
+
+  // Verify SVG coordinates lie strictly inside 560x160 viewBox
+  for (const m of html.matchAll(/<circle[^>]*cx="([\d.-]+)"[^>]*cy="([\d.-]+)"/g)) {
+    const cx = Number(m[1]);
+    const cy = Number(m[2]);
+    assert.ok(cx >= 0 && cx <= 560, `circle cx out of bounds: ${cx}`);
+    assert.ok(cy >= 12 && cy <= 145, `circle cy out of chart bounds: ${cy}`);
+  }
+  for (const m of html.matchAll(/<text[^>]*x="([\d.-]+)"[^>]*y="([\d.-]+)"/g)) {
+    const x = Number(m[1]);
+    const y = Number(m[2]);
+    assert.ok(x >= 0 && x <= 560, `text x out of bounds: ${x}`);
+    assert.ok(y >= 10 && y <= 156, `text y out of bounds: ${y}`);
+  }
+
+  // Verify macro segmented bar totals ~100%
+  const segMatches = [...html.matchAll(/class="macro-seg [^"]+" style="width:(\d+)%"/g)].map((m) => Number(m[1]));
+  assert.equal(segMatches.length, 3);
+  assert.equal(segMatches[0] + segMatches[1] + segMatches[2], 100);
+});
+
+test('Clinical PDF HTML (sparse/empty edge case): zero undefined/NaN/Invalid Date', () => {
+  const html = reportsMod.buildClinicalReportHTML(
+    {},
+    { record_date: 'not-a-date' },
+    { bmiStatus: undefined },
+    null,
+    [],
+    null
+  );
+  assert.doesNotMatch(html, /\bundefined\b|\bNaN\b|Invalid Date/);
+  assert.ok(html.includes('Sin fecha'));
+});
+
+test('Meal Plan PDF HTML: A4 print layout, macro bar sums to 100%, and portions table renders', () => {
+  const html = reportsMod.buildMealPlanReportHTML(
+    { full_name: 'Carlos Muñoz' },
+    {
+      title: 'Pauta Hipocalórica MINSAL',
+      total_kcal: 1800,
+      prot_g: 90,
+      cho_g: 225,
+      fat_g: 60,
+      portions: { cereales_sin_grasa: 5, verdura_general: 3, fruta: 2, cero: 0 },
+      notes: 'Fraccionar en 4 tiempos de comida.',
+      created_at: '2026-05-12T12:00:00Z',
+    }
+  );
+  assert.match(html, /@page\s*\{\s*size:\s*A4;\s*margin:\s*10mm\s+12mm;/);
+  assert.match(html, /thead\s*\{\s*display:\s*table-header-group;/);
+  assert.doesNotMatch(html, /\bundefined\b|\bNaN\b|Invalid Date/);
+  assert.ok(html.includes('Cereal sin grasa'));
+  assert.ok(html.includes('1800 kcal'));
+
+  const segMatches = [...html.matchAll(/class="macro-seg [^"]+" style="width:(\d+)%"/g)].map((m) => Number(m[1]));
+  assert.equal(segMatches.length, 3);
+  assert.equal(segMatches[0] + segMatches[1] + segMatches[2], 100);
+});
+
+const mealPresetsMod = require('../lib/mealPresets.ts');
+const evolutionMod = require('../lib/evolution.ts');
+const remindersMod = require('../lib/reminders.ts');
+
+test('INTA meal presets: Hipograso low-fat + caloric accuracy within ±5%', () => {
+  assert.ok(Array.isArray(mealPresetsMod.INTA_PRESETS) && mealPresetsMod.INTA_PRESETS.length >= 6);
+  const hipo = mealPresetsMod.INTA_PRESETS.find((p) => p.id === 'hipograso');
+  assert.ok(hipo && hipo.label === 'Hipograso');
+  const hipoTotals = mealPresetsMod.computeMealTotals(hipo.portions);
+  assert.ok((hipoTotals.fat * 9) / hipoTotals.kcal < 0.2, 'Hipograso must keep lipids <20% VCT');
+
+  for (const preset of mealPresetsMod.INTA_PRESETS) {
+    const totals = mealPresetsMod.computeMealTotals(preset.portions);
+    const diffPct = Math.abs(totals.kcal - preset.targetKcal) / preset.targetKcal;
+    assert.ok(
+      diffPct <= 0.05,
+      `Preset ${preset.id} kcal ${totals.kcal} deviated ${(diffPct * 100).toFixed(1)}% from ${preset.targetKcal}`
+    );
+    assert.ok(totals.prot > 40 && totals.cho > 100 && totals.fat > 15, `Preset ${preset.id} macros too low`);
+  }
+});
+
+test('INTA autoDistributeSchedule & Meal Plan PDF meal-time schedule rendering', () => {
+  const hipo = mealPresetsMod.INTA_PRESETS.find((p) => p.id === 'hipograso');
+  const sched = mealPresetsMod.autoDistributeSchedule(hipo.portions);
+  const assigned = mealPresetsMod.computeAssignedTotals(sched);
+  for (const [k, qty] of Object.entries(hipo.portions)) {
+    if (qty > 0) {
+      assert.ok(Math.abs((assigned[k] || 0) - qty) < 1e-6, `Expected exact conservation for ${k}`);
+    }
+  }
+  assert.ok(mealPresetsMod.computeSlotTotals(sched.desayuno).kcal > 100);
+  assert.ok(mealPresetsMod.computeSlotTotals(sched.almuerzo).kcal > 200);
+
+  const html = reportsMod.buildMealPlanReportHTML(
+    { full_name: 'María Soto' },
+    {
+      title: 'Pauta Hipograsa',
+      total_kcal: 1635,
+      prot_g: 98.5,
+      cho_g: 230,
+      fat_g: 25,
+      portions: hipo.portions,
+      meal_schedule: sched,
+      created_at: '2026-06-01T10:00:00Z',
+    }
+  );
+  assert.doesNotMatch(html, /\bundefined\b|\bNaN\b|Invalid Date/);
+  assert.ok(html.includes('PAUTA POR TIEMPOS DE COMIDA'));
+  assert.ok(html.includes('Desayuno') && html.includes('Almuerzo') && html.includes('Cena'));
+});
+
+test('Evolution module: chronological ordering & comparative deltas (weight, waist, fat%)', () => {
+  const recs = [
+    { record_date: '2026-06-01T10:00:00Z', weight_kg: 68, waist_cm: 83, fat_percent: 27.5 },
+    { record_date: '2026-04-01T10:00:00Z', weight_kg: 72, waist_cm: 88, fat_percent: 30.0 },
+    { record_date: '2026-05-01T10:00:00Z', weight_kg: 70, waist_cm: 85.5, fat_percent: 28.8 },
+  ];
+  const bundle = evolutionMod.extractEvolutionSeries(recs, 8);
+  assert.deepEqual(bundle.weight.map((x) => x.value), [72, 70, 68]);
+  assert.deepEqual(bundle.waist.map((x) => x.value), [88, 85.5, 83]);
+  assert.deepEqual(bundle.fatPercent.map((x) => x.value), [30, 28.8, 27.5]);
+
+  const dw = evolutionMod.computeSeriesDelta(bundle.weight);
+  const dc = evolutionMod.computeSeriesDelta(bundle.waist);
+  const df = evolutionMod.computeSeriesDelta(bundle.fatPercent);
+  assert.equal(dw.delta, -4);
+  assert.equal(dc.delta, -5);
+  assert.equal(df.delta, -2.5);
+});
+
+test('Clinical reminders: KDIGO, PSCV, >30 days overdue & missing control priority', () => {
+  const now = new Date('2026-07-15T12:00:00Z');
+  const patients = [
+    { id: 'p-kdigo', full_name: 'Pedro Renal', age: 62 },
+    { id: 'p-pscv', full_name: 'Lucía Presión', age: 54 },
+    { id: 'p-late', full_name: 'Sofía Atrasada', age: 40 },
+    { id: 'p-none', full_name: 'Diego Nuevo', age: 30 },
+    { id: 'p-ok', full_name: 'Elena Al Día', age: 28 },
+  ];
+  const records = [
+    { patient_id: 'p-kdigo', record_date: '2026-07-10T10:00:00Z', kdigo_stage: 'G3b', gfr: 38, systolic_bp: 120, diastolic_bp: 75 },
+    { patient_id: 'p-pscv', record_date: '2026-07-12T10:00:00Z', systolic_bp: 148, diastolic_bp: 92, cv_risk: 'Riesgo alto' },
+    { patient_id: 'p-late', record_date: '2026-05-01T10:00:00Z', systolic_bp: 118, diastolic_bp: 74 },
+    { patient_id: 'p-ok', record_date: '2026-07-05T10:00:00Z', systolic_bp: 115, diastolic_bp: 72, kdigo_stage: 'G1', gfr: 105 },
+  ];
+  const rems = remindersMod.evaluateClinicalReminders(patients, records, now);
+  assert.equal(rems.filter((r) => r.patientId === 'p-ok').length, 0);
+  assert.ok(rems.some((r) => r.patientId === 'p-kdigo' && r.kind === 'kdigo' && r.severity === 'danger'));
+  assert.ok(rems.some((r) => r.patientId === 'p-pscv' && r.kind === 'pscv' && r.severity === 'danger'));
+  assert.ok(rems.some((r) => r.patientId === 'p-late' && r.kind === 'overdue' && r.daysSince > 30));
+  assert.ok(rems.some((r) => r.patientId === 'p-none' && r.kind === 'no_record'));
+  assert.equal(rems[0].severity, 'danger');
 });
 
 let passed = 0;

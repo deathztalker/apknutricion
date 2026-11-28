@@ -14,7 +14,7 @@ import {
   Image,
 } from 'react-native';
 import { router } from 'expo-router';
-import { COLORS, FONTS } from '../constants/theme';
+import { COLORS, FONTS, RADIUS } from '../constants/theme';
 import { useAuthStore } from '../store/authStore';
 import TerminalBackground from '../components/TerminalBackground';
 import { LinearGradient } from 'expo-linear-gradient';
@@ -120,10 +120,10 @@ export default function Login() {
                   <Image source={require('../assets/images/camila_avatar.jpg')} style={styles.avatar} />
                 </View>
               </Animated.View>
-              <Animated.Text style={[styles.title, { opacity: flickerAnim }]}>
+              <Animated.Text style={[styles.title, { opacity: flickerAnim }]} numberOfLines={1} adjustsFontSizeToFit>
                 MEOW CLUB
               </Animated.Text>
-              <Text style={styles.subtitle}>SÍNTESIS DE ADN DIGITAL // MODO OFFLINE</Text>
+              <Text style={styles.subtitle}>CLÍNICA NUTRICIONAL MINSAL · MODO OFFLINE 🐱💀</Text>
               <View style={styles.line} />
             </View>
 
@@ -144,6 +144,9 @@ export default function Login() {
                     onSubmitEditing={handleAuth}
                   />
                 </View>
+                <Text style={{ color: COLORS.muted, fontSize: 11, textAlign: 'center' }}>
+                  PIN local de 4 a 8 dígitos · Tus datos quedan 100% en tu dispositivo
+                </Text>
               </View>
 
               <TouchableOpacity
@@ -180,91 +183,95 @@ export default function Login() {
 
 const styles = StyleSheet.create({
   container: { flex: 1 },
-  scrollContent: { flexGrow: 1, justifyContent: 'center', padding: 30 },
+  scrollContent: { flexGrow: 1, justifyContent: 'center', padding: 20 },
   loginBox: {
     backgroundColor: 'rgba(5, 5, 5, 0.88)',
-    borderWidth: 3,
+    borderWidth: 2,
     borderColor: COLORS.orange,
-    padding: 36,
+    borderRadius: RADIUS.lg,
+    padding: 24,
     shadowColor: COLORS.orange,
     shadowOffset: { width: 0, height: 0 },
-    shadowOpacity: 0.6,
-    shadowRadius: 25,
-    elevation: 20,
+    shadowOpacity: 0.5,
+    shadowRadius: 20,
+    elevation: 16,
   },
-  header: { alignItems: 'center', marginBottom: 36 },
+  header: { alignItems: 'center', marginBottom: 22 },
   avatarContainer: {
-    padding: 6,
-    borderRadius: 60,
+    padding: 4,
+    borderRadius: 50,
     backgroundColor: 'rgba(255, 0, 255, 0.1)',
     borderWidth: 2,
     borderColor: COLORS.pink,
     overflow: 'hidden',
   },
   avatar: {
-    width: 100,
-    height: 100,
-    borderRadius: 50,
+    width: 84,
+    height: 84,
+    borderRadius: 42,
     resizeMode: 'cover',
   },
   title: {
-    fontSize: 44,
+    fontSize: 38,
     fontFamily: FONTS.horror,
     color: COLORS.white,
-    marginTop: 15,
-    letterSpacing: 4,
+    marginTop: 12,
+    letterSpacing: 3,
     textAlign: 'center',
     textShadowColor: COLORS.orange,
     textShadowOffset: { width: 0, height: 0 },
-    textShadowRadius: 12,
+    textShadowRadius: 10,
   },
   subtitle: {
     fontSize: 10,
     color: COLORS.purple,
-    letterSpacing: 3,
+    letterSpacing: 2,
     textTransform: 'uppercase',
     fontWeight: '900',
-    marginTop: 8,
+    marginTop: 6,
     textAlign: 'center',
   },
   line: {
-    width: '50%',
+    width: '45%',
     height: 3,
     backgroundColor: COLORS.orange,
-    marginTop: 20,
+    marginTop: 14,
   },
-  form: { gap: 25 },
-  inputGroup: { gap: 10 },
-  label: { fontSize: 12, fontWeight: '900', color: COLORS.bone, letterSpacing: 2, textTransform: 'uppercase' },
+  form: { gap: 18 },
+  inputGroup: { gap: 8 },
+  label: { fontSize: 11, fontWeight: '900', color: COLORS.bone, letterSpacing: 1.5, textTransform: 'uppercase' },
   inputWrapper: {
     backgroundColor: '#000',
     borderWidth: 2,
     borderColor: COLORS.dim,
-    paddingHorizontal: 18,
-    height: 60,
+    borderRadius: 8,
+    paddingHorizontal: 16,
+    height: 54,
   },
   input: {
     flex: 1,
     color: COLORS.white,
-    fontSize: 24,
+    fontSize: 22,
     fontWeight: 'bold',
     fontFamily: Platform.OS === 'ios' ? 'Courier' : 'monospace',
     textAlign: 'center',
     letterSpacing: 10,
   },
   authButton: {
-    height: 70,
+    height: 56,
+    borderRadius: 8,
+    overflow: 'hidden',
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 15,
+    marginTop: 8,
     backgroundColor: COLORS.orange,
-    elevation: 15,
+    elevation: 12,
   },
   authButtonText: {
     color: COLORS.white,
-    fontSize: 26,
+    fontSize: 22,
     fontFamily: FONTS.horror,
-    letterSpacing: 3,
+    letterSpacing: 2.5,
   },
   switchButton: {
     padding: 15,

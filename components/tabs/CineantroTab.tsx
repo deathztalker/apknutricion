@@ -24,19 +24,19 @@ export default function CineantroTab({ form, setForm, results }: Props) {
           <View style={{ flexDirection: 'row', gap: 20, marginTop: 15 }}>
             <View style={{ alignItems: 'center' }}>
               <Text style={{ color: COLORS.sky, fontSize: 10, fontWeight: 'bold' }}>ENDO</Text>
-              <Text style={{ color: COLORS.white, fontSize: 18, fontFamily: FONTS.horror }}>
+              <Text style={{ color: COLORS.white, fontSize: 18, fontFamily: FONTS.space, fontWeight: '900' }}>
                 {results.somatotype.endo.toFixed(1)}
               </Text>
             </View>
             <View style={{ alignItems: 'center' }}>
               <Text style={{ color: COLORS.pink, fontSize: 10, fontWeight: 'bold' }}>MESO</Text>
-              <Text style={{ color: COLORS.white, fontSize: 18, fontFamily: FONTS.horror }}>
+              <Text style={{ color: COLORS.white, fontSize: 18, fontFamily: FONTS.space, fontWeight: '900' }}>
                 {results.somatotype.meso.toFixed(1)}
               </Text>
             </View>
             <View style={{ alignItems: 'center' }}>
               <Text style={{ color: COLORS.gold, fontSize: 10, fontWeight: 'bold' }}>ECTO</Text>
-              <Text style={{ color: COLORS.white, fontSize: 18, fontFamily: FONTS.horror }}>
+              <Text style={{ color: COLORS.white, fontSize: 18, fontFamily: FONTS.space, fontWeight: '900' }}>
                 {results.somatotype.ecto.toFixed(1)}
               </Text>
             </View>

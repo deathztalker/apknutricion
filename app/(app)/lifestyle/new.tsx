@@ -6,6 +6,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { safeImpact, safeSelection, HapticStyle } from '@/lib/haptics';
 
 import NeuralBackground from '@/components/NeuralBackground';
+import { ScreenHeader } from '@/components/ui/ScreenHeader';
 import CyberInput from '@/components/CyberInput';
 import CyberButton from '@/components/CyberButton';
 import { COLORS, SPACING, RADIUS, FONTS } from '@/constants/theme';
@@ -89,17 +90,13 @@ export default function LifestyleScreen() {
 
   return (
     <NeuralBackground>
-      <View style={[styles.container, { paddingTop: insets.top }]}>
-        <View style={styles.header}>
-          <TouchableOpacity onPress={() => { safeSelection(); router.back(); }} style={styles.backBtn}>
-            <Ionicons name="chevron-back" size={28} color={COLORS.gold} />
-          </TouchableOpacity>
-          <Ionicons name="body" size={32} color={COLORS.gold} style={{ marginRight: 10 }} />
-          <View>
-            <Text style={styles.headerTitle}>RUTINA VITAL</Text>
-            <Text style={styles.headerSub}>MÉTRICAS DE LIFESTYLE</Text>
-          </View>
-        </View>
+      <View style={styles.container}>
+        <ScreenHeader
+          title="RUTINA VITAL"
+          subtitle="SUEÑO, ESTRÉS Y ACTIVIDAD"
+          icon="body"
+          accentColor={COLORS.gold}
+        />
 
         <KeyboardAvoidingView behavior={Platform.OS === 'ios' ? 'padding' : 'height'} style={{ flex: 1 }}>
           <ScrollView contentContainerStyle={styles.scroll} showsVerticalScrollIndicator={false} keyboardShouldPersistTaps="handled">

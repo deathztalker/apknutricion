@@ -5,9 +5,11 @@ import { COLORS, FONTS } from '../../constants/theme';
 
 export function SectionHeader({ title, icon, color }: { title: string, icon: any, color: string }) {
   return (
-    <View style={styles.sectionHeader}>
-      <Ionicons name={icon} size={28} color={color} />
-      <Text style={[styles.sectionTitle, { color }]}>{title}</Text>
+    <View style={[styles.sectionHeader, { borderLeftColor: color }]}>
+      <Ionicons name={icon} size={24} color={color} />
+      <Text style={[styles.sectionTitle, { color }]} numberOfLines={1} adjustsFontSizeToFit minimumFontScale={0.8}>
+        {title}
+      </Text>
     </View>
   );
 }
@@ -15,9 +17,16 @@ export function SectionHeader({ title, icon, color }: { title: string, icon: any
 export function ResultBox({ label, value, sub, color }: { label: string, value: string, sub?: string, color: string }) {
   return (
     <View style={[styles.resBox, { borderBottomColor: color }]}>
-      <Text style={styles.resLabel}>{label}</Text>
-      <Text style={[styles.resValue, { color }]}>{value}</Text>
-      {sub && <Text style={styles.resSub}>{sub}</Text>}
+      <Text style={styles.resLabel} numberOfLines={1}>{label}</Text>
+      <Text
+        style={[styles.resValue, { color }]}
+        numberOfLines={1}
+        adjustsFontSizeToFit
+        minimumFontScale={0.72}
+      >
+        {value}
+      </Text>
+      {sub && <Text style={styles.resSub} numberOfLines={2}>{sub}</Text>}
     </View>
   );
 }
@@ -39,38 +48,43 @@ const styles = StyleSheet.create({
     gap: 10, 
     borderLeftWidth: 5, 
     paddingLeft: 12, 
-    backgroundColor: 'rgba(255,0,60,0.1)', 
+    paddingRight: 12,
+    borderRadius: 8,
+    backgroundColor: 'rgba(255,0,60,0.08)', 
     paddingVertical: 10,
-    marginBottom: 10
+    marginBottom: 8
   },
   sectionTitle: { 
     fontSize: 20, 
     fontFamily: FONTS.horror, 
-    letterSpacing: 2, 
+    letterSpacing: 1.5, 
     textShadowColor: '#000', 
-    textShadowRadius: 3 
+    textShadowRadius: 3,
+    flexShrink: 1,
   },
   resBox: { 
-    width: '47%', 
-    minWidth: 135, // Wrap safely on small screens
+    flexBasis: '47%',
+    flexGrow: 1,
+    minWidth: 140,
     backgroundColor: COLORS.bg2, 
-    padding: 16, 
-    borderBottomWidth: 4, 
-    gap: 6, 
+    padding: 14, 
+    borderBottomWidth: 3, 
+    gap: 4, 
     shadowColor: '#000', 
-    shadowOffset: { width: 0, height: 5 }, 
-    shadowOpacity: 0.4, 
-    shadowRadius: 10, 
-    elevation: 6, 
-    borderRadius: 6 
+    shadowOffset: { width: 0, height: 4 }, 
+    shadowOpacity: 0.35, 
+    shadowRadius: 8, 
+    elevation: 5, 
+    borderRadius: 10 
   },
-  resLabel: { fontSize: 10, fontWeight: '900', color: COLORS.muted, letterSpacing: 1 },
-  resValue: { fontSize: 20, fontWeight: '900', fontFamily: FONTS.horror, textShadowColor: '#000', textShadowRadius: 3 },
-  resSub: { fontSize: 10, color: COLORS.bone, fontWeight: '900', textTransform: 'uppercase' },
+  resLabel: { fontSize: 10, fontWeight: '900', color: COLORS.muted, letterSpacing: 0.8 },
+  resValue: { fontSize: 20, fontWeight: '900', fontFamily: FONTS.space },
+  resSub: { fontSize: 10, color: COLORS.bone, fontWeight: '800', textTransform: 'uppercase' },
   
   macroBox: { 
     backgroundColor: COLORS.bg2, 
-    padding: 16, 
+    paddingVertical: 14,
+    paddingHorizontal: 14,
     borderLeftWidth: 6, 
     flexDirection: 'row', 
     alignItems: 'center', 
@@ -78,9 +92,9 @@ const styles = StyleSheet.create({
     shadowColor: '#000', 
     shadowOpacity: 0.3, 
     shadowRadius: 6, 
-    borderRadius: 6 
+    borderRadius: 10 
   },
   macroLabel: { fontSize: 12, fontWeight: '900', color: COLORS.muted, letterSpacing: 1 },
-  macroGrams: { fontSize: 24, fontWeight: '900', fontFamily: FONTS.horror },
-  macroGkg: { fontSize: 12, color: COLORS.bone, fontWeight: 'bold' },
+  macroGrams: { fontSize: 22, fontWeight: '900', fontFamily: FONTS.space },
+  macroGkg: { fontSize: 12, color: COLORS.bone, fontWeight: 'bold', fontFamily: FONTS.space },
 });

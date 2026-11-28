@@ -15,6 +15,7 @@ import { generateOfflineAnswer, generateGroqChat, fetchGroqModels, DEFAULT_GROQ_
 import { useAuthStore } from '@/store/authStore';
 import { useSettingsStore } from '@/store/settingsStore';
 import NeuralBackground from '@/components/NeuralBackground';
+import { AppBottomNav } from '@/components/ui/AppBottomNav';
 import { COLORS, SPACING, RADIUS, FONTS } from '@/constants/theme';
 import { formatDate } from '@/lib/calculations';
 
@@ -401,9 +402,11 @@ export default function AIChatScreen() {
 
         {/* ── Header ──────────────────────────────────────────────────────── */}
         <View style={[styles.header, { paddingTop: insets.top + SPACING.sm }]}>
-          <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
-            <Ionicons name="chevron-back" size={22} color={COLORS.neon} />
-          </TouchableOpacity>
+          {Boolean(patientId || recordId) && (
+            <TouchableOpacity onPress={() => router.back()} style={styles.backBtn}>
+              <Ionicons name="chevron-back" size={22} color={COLORS.neon} />
+            </TouchableOpacity>
+          )}
 
           <View style={styles.headerCenter}>
             <View style={styles.botIconContainer}>
@@ -523,7 +526,12 @@ export default function AIChatScreen() {
         </ScrollView>
 
         {/* ── Input bar ────────────────────────────────────────────────────── */}
-        <View style={[styles.inputRow, { paddingBottom: insets.bottom + SPACING.sm }]}>
+        <View
+          style={[
+            styles.inputRow,
+            { paddingBottom: patientId || recordId ? Math.max(insets.bottom, SPACING.sm) : SPACING.sm },
+          ]}
+        >
           <View style={styles.inputWrap}>
             <TextInput
               style={styles.textInput}
@@ -637,6 +645,7 @@ export default function AIChatScreen() {
           </View>
         </Modal>
 
+        {!patientId && !recordId && <AppBottomNav active="ai-chat" />}
       </KeyboardAvoidingView>
     </NeuralBackground>
   );
